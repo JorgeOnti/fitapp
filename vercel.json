@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "survey-reminder": {
+      "schedule": "0 19 * * 0",
+      "timezone": "America/Mexico_City",
+      "path": "/api/cron/survey-reminder",
+      "requestMethod": "POST"
+    }
+  }
+}
