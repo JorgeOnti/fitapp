@@ -5,6 +5,7 @@ import { toKg } from '@/domain/units';
 import type { TablesUpdate } from '@/types/database';
 import { requireUser } from '../auth';
 import type { ServerContext } from '../context';
+import { sendToUser } from '../push';
 import { fail, ok, type ActionResult } from '../types';
 
 const privacySchema = z.object({
@@ -304,4 +305,36 @@ export async function deletePushSubscriptionService(
     .eq('user_id', auth.data.userId)
     .eq('endpoint', endpoint);
   return ok({ deleted: true });
+}
+
+export async function sendTestPushService(
+  ctx: ServerContext
+): Promise<ActionResult<{ sent: number; deleted: number; skipped?: string }>> {
+  const auth = await requireUser(ctx);
+  if (!auth.ok) return auth;
+
+  const res = await sendToUser(
+    auth.data.userId,
+    {
+      title: '🔔 FitApp Dúo',
+      body: '¡Las notificaciones push sí están funcionando!',
+      url: '/ajustes/notificaciones',
+      tag: `test:${Date.now()}`,
+    },
+    'nudge',
+    null,
+    undefined,
+    { ignoreQuietHours: true }
+  );
+
+  if (res.sent === 0) {
+    if (res.skipped === 'no_admin') {
+      return fail('INTERNAL', 'Falta configurar SUPABASE_SECRET_KEY en el servidor.');
+    }
+    if (res.skipped === 'no_subs') {
+      return fail('VALIDATION', 'No hay dispositivos suscritos para tu usuario.');
+    }
+    return fail('INTERNAL', 'No se pudo entregar el push de prueba. Revisa los logs de Vercel.');
+  }
+  return ok(res);
 }

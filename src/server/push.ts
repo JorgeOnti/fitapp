@@ -160,7 +160,8 @@ export async function sendToUser(
   payload: PushPayload,
   type: PushType,
   refId: string | null = null,
-  deps?: PushDeps
+  deps?: PushDeps,
+  options?: { ignoreQuietHours?: boolean }
 ): Promise<SendPushResult> {
   assertSafeSharedObject(payload, 'push_payload');
 
@@ -171,12 +172,15 @@ export async function sendToUser(
   const recipient = await store.getRecipient(userId);
   if (!recipient) return { sent: 0, deleted: 0, skipped: 'no_recipient' };
 
-  if (!prefEnabled(recipient, type)) {
+  if (!options?.ignoreQuietHours && !prefEnabled(recipient, type)) {
     return { sent: 0, deleted: 0, skipped: 'disabled_pref' };
   }
 
   const hhmm = localTimeHHMM(now, recipient.timezone);
-  if (isInQuietHours(hhmm, recipient.quietStart, recipient.quietEnd)) {
+  if (
+    !options?.ignoreQuietHours &&
+    isInQuietHours(hhmm, recipient.quietStart, recipient.quietEnd)
+  ) {
     return { sent: 0, deleted: 0, skipped: 'quiet_hours' };
   }
 
@@ -208,7 +212,9 @@ export async function sendToUser(
   const sender =
     deps?.send ??
     (async (sub, data, opts) => {
-      if (!ensureVapid()) return;
+      if (!ensureVapid()) {
+        throw new Error('VAPID keys missing');
+      }
       await sendNotification(sub, data, opts);
     });
 
@@ -223,8 +229,13 @@ export async function sendToUser(
       );
       sent += 1;
     } catch (err: unknown) {
-      const statusCode = (err as { statusCode?: number })?.statusCode;
-      if (statusCode === 404 || statusCode === 410) {
+      const pushErr = err as { statusCode?: number; message?: string; body?: string };
+      console.error('[push] send failed', {
+        type,
+        statusCode: pushErr?.statusCode ?? null,
+        message: pushErr?.message ?? 'unknown',
+      });
+      if (pushErr?.statusCode === 404 || pushErr?.statusCode === 410) {
         await store.deleteSubscription(sub.id);
         deleted += 1;
       }

@@ -5,6 +5,7 @@ import {
   completeOnboardingService,
   deletePushSubscriptionService,
   savePushSubscriptionService,
+  sendTestPushService,
   updateCoupleSettingsService,
   updateNotificationSettingsService,
   updateNutritionGoalService,
@@ -41,4 +42,7 @@ export async function savePushSubscription(input: Parameters<typeof savePushSubs
 }
 export async function deletePushSubscription(endpoint: string) {
   return deletePushSubscriptionService(await getDefaultServerContext(), endpoint);
+}
+export async function sendTestPush() {
+  return sendTestPushService(await getDefaultServerContext());
 }
