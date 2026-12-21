@@ -1,0 +1,52 @@
+'use client';
+
+export interface HeatmapCellView {
+  date: string;
+  level: 0 | 1 | 2 | 3 | 4;
+  minutes: number;
+}
+
+export function HeatmapGrid({
+  cells,
+  mode,
+  onSelectDate,
+}: {
+  cells: HeatmapCellView[];
+  mode: 'me' | 'partner' | 'together';
+  onSelectDate?: (cell: HeatmapCellView) => void;
+}) {
+  const getBg = (level: number) => {
+    if (level === 0) return 'var(--surface-2)';
+    if (mode === 'together') {
+      return level === 2
+        ? 'linear-gradient(135deg, var(--accent), var(--partner-accent))'
+        : 'color-mix(in srgb, var(--accent) 55%, var(--surface-2))';
+    }
+    const base = mode === 'partner' ? 'var(--partner-accent)' : 'var(--accent)';
+    const pct = level === 1 ? 30 : level === 2 ? 55 : level === 3 ? 78 : 100;
+    return `color-mix(in srgb, ${base} ${pct}%, var(--surface-2))`;
+  };
+
+  return (
+    <div className="overflow-x-auto pb-2">
+      <div
+        className="grid grid-flow-col gap-1 w-max"
+        style={{ gridTemplateRows: 'repeat(7, 12px)' }}
+        role="grid"
+        aria-label="Mapa de calor anual"
+      >
+        {cells.map((cell) => (
+          <button
+            key={cell.date}
+            type="button"
+            title={`${cell.date}: ${cell.minutes} min`}
+            aria-label={`${cell.date}: ${cell.minutes} minutos activos`}
+            onClick={() => onSelectDate?.(cell)}
+            className="w-3 h-3 rounded-[3px] cursor-pointer transition-transform active:scale-125"
+            style={{ background: getBg(cell.level) }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}

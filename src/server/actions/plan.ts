@@ -6,6 +6,7 @@ import {
   addPlanExerciseService,
   createCustomExerciseService,
   createCustomSportService,
+  deleteCustomExerciseService,
   movePlanDayService,
   removeCardioBlockService,
   removePlanExerciseService,
@@ -45,6 +46,9 @@ export async function toggleFavorite(exerciseId: string) {
 }
 export async function createCustomExercise(input: Parameters<typeof createCustomExerciseService>[1]) {
   return createCustomExerciseService(await getDefaultServerContext(), input);
+}
+export async function deleteCustomExercise(exerciseId: string) {
+  return deleteCustomExerciseService(await getDefaultServerContext(), exerciseId);
 }
 export async function createCustomSport(input: Parameters<typeof createCustomSportService>[1]) {
   return createCustomSportService(await getDefaultServerContext(), input);

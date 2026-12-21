@@ -496,6 +496,24 @@ export async function createCustomExerciseService(
   return ok({ exerciseId });
 }
 
+export async function deleteCustomExerciseService(
+  ctx: ServerContext,
+  exerciseId: string
+): Promise<ActionResult<{ deleted: true }>> {
+  const auth = await requireUser(ctx);
+  if (!auth.ok) return auth;
+  const { error } = await ctx.supabase
+    .from('exercises')
+    .delete()
+    .eq('id', exerciseId)
+    .eq('owner_id', auth.data.userId);
+  if (error) {
+    return fail('CONFLICT', 'No se pudo eliminar (puede estar en uso en un entreno o plan).');
+  }
+  ctx.revalidate('/ajustes/ejercicios');
+  return ok({ deleted: true });
+}
+
 export async function createCustomSportService(
   ctx: ServerContext,
   input: z.infer<typeof customSportSchema>

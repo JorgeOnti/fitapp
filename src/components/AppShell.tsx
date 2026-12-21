@@ -1,0 +1,176 @@
+'use client';
+
+import { BarChart3, Calendar, Dumbbell, Heart, Home, Plus, Scale, Sofa, Timer } from 'lucide-react';
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { useState, type ReactNode } from 'react';
+import { BottomSheet } from '@/components/ui/BottomSheet';
+import { ToastProvider, useToast } from '@/components/ui/Toast';
+import { undoWildcard, useWildcard as applyWildcardAction } from '@/server/actions/daily-social';
+import { startSession } from '@/server/actions/workout';
+
+interface AppShellProps {
+  today: string;
+  children: ReactNode;
+}
+
+function AppShellInner({ today, children }: AppShellProps) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { showToast } = useToast();
+  const [quickOpen, setQuickOpen] = useState(false);
+
+  const hideNav =
+    pathname.startsWith('/onboarding') ||
+    (pathname.startsWith('/entreno/') && !pathname.endsWith('/resumen'));
+
+  async function handleFreeWorkout() {
+    setQuickOpen(false);
+    const res = await startSession({ planDayId: null, light: false });
+    if (res.ok) {
+      router.push(`/entreno/${res.data.sessionId}`);
+    } else {
+      showToast({ message: res.error.message });
+    }
+  }
+
+  async function handleQuickWildcard() {
+    setQuickOpen(false);
+    const res = await applyWildcardAction(today);
+    if (res.ok) {
+      showToast({
+        message: `Día off 🛋️ · Quedan ${res.data.remaining}`,
+        onUndo: async () => {
+          await undoWildcard(today);
+          router.refresh();
+        },
+      });
+      router.refresh();
+    } else {
+      showToast({ message: res.error.message });
+    }
+  }
+
+  const navItems = [
+    { href: '/', label: 'Hoy', icon: Home, active: pathname === '/' },
+    { href: '/plan', label: 'Plan', icon: Calendar, active: pathname.startsWith('/plan') || pathname.startsWith('/encuesta') },
+  ];
+  const rightItems = [
+    { href: '/progreso', label: 'Progreso', icon: BarChart3, active: pathname.startsWith('/progreso') },
+    { href: '/pareja', label: 'Pareja', icon: Heart, active: pathname.startsWith('/pareja') },
+  ];
+
+  return (
+    <div className="min-h-dvh mx-auto max-w-md flex flex-col bg-[var(--bg)] text-[var(--text)]">
+      <div className={`flex-1 px-4 pt-3 ${hideNav ? 'pb-8' : 'pb-24'}`} style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}>
+        {children}
+      </div>
+
+      {!hideNav ? (
+        <nav
+          aria-label="Navegación principal"
+          className="fixed bottom-0 left-0 right-0 z-40 mx-auto max-w-md border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md"
+          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+        >
+          <div className="grid grid-cols-5 items-center">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`min-h-[56px] flex flex-col items-center justify-center gap-0.5 text-xs transition-colors ${
+                    item.active ? 'text-[var(--accent)] font-bold' : 'text-[var(--text-muted)] font-medium'
+                  }`}
+                >
+                  <Icon className="w-5 h-5" aria-hidden="true" />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
+
+            <button
+              type="button"
+              aria-label="Registro rápido"
+              onClick={() => setQuickOpen(true)}
+              className="min-h-[56px] flex items-center justify-center cursor-pointer"
+            >
+              <span className="w-12 h-12 rounded-2xl bg-[var(--accent)] text-[var(--accent-fg)] inline-flex items-center justify-center shadow-lg active:scale-95 transition-transform">
+                <Plus className="w-6 h-6" strokeWidth={2.5} aria-hidden="true" />
+              </span>
+            </button>
+
+            {rightItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`min-h-[56px] flex flex-col items-center justify-center gap-0.5 text-xs transition-colors ${
+                    item.active ? 'text-[var(--accent)] font-bold' : 'text-[var(--text-muted)] font-medium'
+                  }`}
+                >
+                  <Icon className="w-5 h-5" aria-hidden="true" />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
+          </div>
+        </nav>
+      ) : null}
+
+      <BottomSheet open={quickOpen} onClose={() => setQuickOpen(false)} title="Registro rápido">
+        <div className="grid grid-cols-1 gap-2.5">
+          <button
+            type="button"
+            onClick={() => void handleFreeWorkout()}
+            className="min-h-[56px] w-full rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 flex items-center gap-3 text-left font-semibold cursor-pointer active:scale-[0.99]"
+          >
+            <Dumbbell className="w-5 h-5 text-[var(--accent)]" aria-hidden="true" />
+            <span>Entreno libre</span>
+          </button>
+          <Link
+            href="/registrar/deporte"
+            onClick={() => setQuickOpen(false)}
+            className="min-h-[56px] w-full rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 flex items-center gap-3 font-semibold"
+          >
+            <span className="text-xl" aria-hidden="true">⚽</span>
+            <span>Deporte o clase</span>
+          </Link>
+          <Link
+            href="/registrar/cardio"
+            onClick={() => setQuickOpen(false)}
+            className="min-h-[56px] w-full rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 flex items-center gap-3 font-semibold"
+          >
+            <Timer className="w-5 h-5 text-[var(--partner-accent)]" aria-hidden="true" />
+            <span>Cardio</span>
+          </Link>
+          <Link
+            href="/registrar/peso"
+            onClick={() => setQuickOpen(false)}
+            className="min-h-[56px] w-full rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 flex items-center gap-3 font-semibold"
+          >
+            <Scale className="w-5 h-5 text-[var(--pr-gold)]" aria-hidden="true" />
+            <span>Pesaje y medidas</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => void handleQuickWildcard()}
+            className="min-h-[56px] w-full rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 flex items-center gap-3 text-left font-semibold cursor-pointer active:scale-[0.99]"
+          >
+            <Sofa className="w-5 h-5 text-[var(--warning)]" aria-hidden="true" />
+            <span>Usar comodín hoy</span>
+          </button>
+        </div>
+      </BottomSheet>
+    </div>
+  );
+}
+
+export function AppShell(props: AppShellProps) {
+  return (
+    <ToastProvider>
+      <AppShellInner {...props} />
+    </ToastProvider>
+  );
+}

@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #0f1115;
+  --surface: #181b22;
+  --surface-2: #222631;
+  --border: #2e3340;
+  --text: #f3f4f6;
+  --text-muted: #9ca3af;
+  --ghost: #6b7280;
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --pr-gold: #ffd166;
+  --accent: #ff6b6b;
+  --accent-fg: #0f1115;
+  --partner-accent: #2ed3a0;
+}
+
+[data-theme="light"] {
+  --bg: #f7f7f9;
+  --surface: #ffffff;
+  --surface-2: #eff0f4;
+  --border: #dadde5;
+  --text: #111318;
+  --text-muted: #5b6270;
+  --ghost: #737986;
+  --success: #16a34a;
+  --warning: #d97706;
+  --danger: #dc2626;
+  --pr-gold: #e0a800;
+}
+
+[data-accent="coral"] { --accent: #ff6b6b; --accent-fg: #0f1115; }
+[data-accent="ambar"] { --accent: #ffb020; --accent-fg: #0f1115; }
+[data-accent="menta"] { --accent: #2ed3a0; --accent-fg: #0f1115; }
+[data-accent="cielo"] { --accent: #4da3ff; --accent-fg: #0f1115; }
+[data-accent="lavanda"] { --accent: #a78bfa; --accent-fg: #0f1115; }
+[data-accent="rosa"] { --accent: #ff5fa2; --accent-fg: #0f1115; }
+
+[data-partner-accent="coral"] { --partner-accent: #ff6b6b; }
+[data-partner-accent="ambar"] { --partner-accent: #ffb020; }
+[data-partner-accent="menta"] { --partner-accent: #2ed3a0; }
+[data-partner-accent="cielo"] { --partner-accent: #4da3ff; }
+[data-partner-accent="lavanda"] { --partner-accent: #a78bfa; }
+[data-partner-accent="rosa"] { --partner-accent: #ff5fa2; }
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-heading {
+    font-family: var(--font-plus-jakarta-sans), var(--font-inter), system-ui, sans-serif;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes flame-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.1); }
+}
+
+.animate-flame {
+  animation: flame-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes confetti-fall {
+  0% { transform: translateY(-10vh) rotate(0deg); opacity: 1; }
+  100% { transform: translateY(105vh) rotate(720deg); opacity: 0; }
+}
+
+.animate-confetti {
+  animation: confetti-fall 2.6s linear forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
