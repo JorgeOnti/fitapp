@@ -51,6 +51,27 @@ describe('ST-* static & architecture guards', () => {
     }
   });
 
+  it('ST-03: src/server/supabase/admin.ts imports server-only and is restricted to push.ts and cron route', () => {
+    const adminPath = path.join(ROOT, 'src/server/supabase/admin.ts');
+    const adminSrc = fs.readFileSync(adminPath, 'utf8');
+    expect(adminSrc.startsWith("import 'server-only';")).toBe(true);
+
+    const allowedImporters = new Set([
+      path.normalize('src/server/push.ts'),
+      path.normalize('src/app/api/cron/survey-reminder/route.ts'),
+    ]);
+
+    for (const file of listTsFiles(path.join(ROOT, 'src'))) {
+      const rel = path.relative(ROOT, file);
+      if (rel === path.normalize('src/server/supabase/admin.ts')) continue;
+      const content = fs.readFileSync(file, 'utf8');
+      const importsAdmin = /from\s+['"][^'"]*supabase\/admin['"]/.test(content);
+      if (importsAdmin) {
+        expect(allowedImporters.has(rel), `Forbidden import of admin.ts in ${rel}`).toBe(true);
+      }
+    }
+  });
+
   it('ST-04: src/app/** never exports runtime = "edge"', () => {
     const files = listTsFiles(path.join(ROOT, 'src/app'));
     for (const file of files) {
@@ -68,5 +89,36 @@ describe('ST-* static & architecture guards', () => {
       { encoding: 'utf8' }
     );
     expect(output).toContain('in sync');
+  });
+
+  it('ST-07: feed payload whitelist rejects any private keys', async () => {
+    const { buildFeedPayload, assertSafeSharedObject } = await import('@/server/feed');
+    expect(() =>
+      buildFeedPayload('session_completed', {
+        title: 'Torso A',
+        active_minutes: 45,
+        kcal: 300,
+        volume_kg: 5000,
+        pr_count: 1,
+        weight_kg: 75,
+      })
+    ).toThrow();
+    for (const key of ['weight_kg', 'waist_cm', 'hip_cm', 'arm_cm', 'thigh_cm', 'kcal_goal', 'preset', 'zones', 'health_note']) {
+      expect(() => assertSafeSharedObject({ [key]: 1 })).toThrow();
+    }
+    const okPayload = buildFeedPayload('session_completed', {
+      title: 'Torso A',
+      active_minutes: 45,
+      kcal: 300,
+      volume_kg: 5000,
+      pr_count: 1,
+    });
+    expect(okPayload).toEqual({
+      title: 'Torso A',
+      active_minutes: 45,
+      kcal: 300,
+      volume_kg: 5000,
+      pr_count: 1,
+    });
   });
 });

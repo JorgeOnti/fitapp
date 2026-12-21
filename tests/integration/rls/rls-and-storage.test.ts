@@ -305,7 +305,15 @@ describe('RLS-01..19 privacy, triggers, RPC & Storage against Supabase', () => {
     });
     expect(self.error).not.toBeNull();
 
-    for (let k = 0; k < 3; k++) {
+    // Count any nudges already sent today so same-day re-runs remain idempotent.
+    const startOfToday = `${today}T00:00:00-06:00`;
+    const { count: existingNudges } = await clientA
+      .from('nudges')
+      .select('id', { count: 'exact', head: true })
+      .eq('from_id', USER_A)
+      .gte('created_at', startOfToday);
+    const toInsert = Math.max(0, 3 - (existingNudges ?? 0));
+    for (let k = 0; k < toInsert; k++) {
       const ok = await clientA.from('nudges').insert({
         couple_id: COUPLE_AB,
         from_id: USER_A,
