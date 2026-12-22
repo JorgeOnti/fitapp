@@ -48,6 +48,10 @@ export interface PrescribeContext {
 }
 
 const LEG_PATTERNS = new Set(['rodilla', 'cadera', 'gemelos']);
+const LEG_DAY_TEMPLATES = new Set<TemplateId>(['PIERNA-A', 'PIERNA-B', 'GLUTEO-CUAD', 'GLUTEO-FEMORAL', 'GLUTEO']);
+
+/** Minutos de calentamiento incluidos en el tiempo estimado de cada sesión. */
+export const WARMUP_MINUTES = 5;
 
 export function prescribe(
   slotType: SlotType,
@@ -80,10 +84,10 @@ export function prescribe(
     sets = Math.max(2, sets - 1);
   }
 
-  // Impacto deportivo semanal >= 4: -1 serie en rodilla/cadera/gemelos de PIERNA-A/B (mínimo 2).
+  // Impacto deportivo semanal >= 4: -1 serie en rodilla/cadera/gemelos de días de pierna (mínimo 2).
   if (
     ctx.weeklyImpact >= 4 &&
-    (ctx.template === 'PIERNA-A' || ctx.template === 'PIERNA-B') &&
+    LEG_DAY_TEMPLATES.has(ctx.template) &&
     LEG_PATTERNS.has(exercise.pattern)
   ) {
     sets = Math.max(2, sets - 1);
@@ -100,7 +104,7 @@ export function prescribe(
 
 export function estimateMinutes(items: readonly { sets: number; restSeconds: number }[]): number {
   const workSeconds = items.reduce((acc, item) => acc + item.sets * (45 + item.restSeconds), 0);
-  return 5 + workSeconds / 60;
+  return WARMUP_MINUTES + workSeconds / 60;
 }
 
 export function trimToDuration<T extends { sets: number; restSeconds: number }>(

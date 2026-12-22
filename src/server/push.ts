@@ -155,6 +155,51 @@ function prefEnabled(recipient: PushRecipientRecord, type: PushType): boolean {
   }
 }
 
+/**
+ * Push directo e inmediato para avisos que el propio usuario pidió (fin de descanso).
+ * No aplica preferencias, horas de silencio ni registro en push_log.
+ */
+export async function sendDirectPush(
+  userId: string,
+  payload: PushPayload & { renotify?: boolean; requireInteraction?: boolean; vibrate?: number[] },
+  options: { ttlSeconds: number } = { ttlSeconds: 60 }
+): Promise<SendPushResult> {
+  const store = createSupabasePushStore();
+  if (!store) return { sent: 0, deleted: 0, skipped: 'no_admin' };
+  const subs = await store.getSubscriptions(userId);
+  if (subs.length === 0) return { sent: 0, deleted: 0, skipped: 'no_subs' };
+  if (!ensureVapid()) return { sent: 0, deleted: 0, skipped: 'no_admin' };
+
+  const bodyStr = JSON.stringify({
+    ...payload,
+    icon: payload.icon ?? '/icons/icon-192.png',
+    badge: payload.badge ?? '/icons/icon-192.png',
+  });
+  let sent = 0;
+  let deleted = 0;
+  for (const sub of subs) {
+    try {
+      await sendNotification(
+        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+        bodyStr,
+        { TTL: options.ttlSeconds, urgency: 'high' }
+      );
+      sent += 1;
+    } catch (err: unknown) {
+      const pushErr = err as { statusCode?: number; message?: string };
+      console.error('[push] direct send failed', {
+        statusCode: pushErr?.statusCode ?? null,
+        message: pushErr?.message ?? 'unknown',
+      });
+      if (pushErr?.statusCode === 404 || pushErr?.statusCode === 410) {
+        await store.deleteSubscription(sub.id);
+        deleted += 1;
+      }
+    }
+  }
+  return { sent, deleted };
+}
+
 export async function sendToUser(
   userId: string,
   payload: PushPayload,

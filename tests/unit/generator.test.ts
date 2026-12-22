@@ -174,8 +174,11 @@ describe('UT-GEN-* weekly generator', () => {
       new Set()
     );
     const ids = filled.map((s) => s.exercise.id);
-    expect(ids).toEqual(['plancha', 'remo-invertido', 'ytw-suelo', 'dead-bug']);
+    // Sin opciones de empuje/tirón vertical en casa con muñecas marcadas: cae a core sin repetir.
+    expect(ids).toEqual(['plancha', 'remo-invertido', 'ytw-suelo', 'dead-bug', 'crunch', 'elevacion-piernas']);
     expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).not.toContain('lagartijas');
+    expect(ids).not.toContain('fondos-banco');
   });
 
   it('UT-GEN-10: priority Favorite > Previous week slot > Curated', () => {
@@ -326,5 +329,91 @@ describe('UT-GEN-* weekly generator', () => {
         '2026-12-21'
       )
     ).toBeNull();
+  });
+
+  it('UT-GEN-15: custom split keeps the chosen muscle-group order and spaces leg days', () => {
+    const plan = generateWeek({
+      survey: {
+        ...BASE_SURVEY,
+        availableDays: [1, 2, 3, 4, 5, 6],
+        sports: [],
+        splitMode: 'custom',
+        dayFocuses: ['PECHO-ESPALDA', 'GLUTEO-CUAD', 'HOMBRO-BRAZOS', 'GLUTEO-FEMORAL'],
+      },
+    });
+    const strength = plan.days.filter((d) => d.kind === 'fuerza');
+    expect(strength.map((d) => d.template)).toEqual(['PECHO-ESPALDA', 'GLUTEO-CUAD', 'HOMBRO-BRAZOS', 'GLUTEO-FEMORAL']);
+    expect(strength.map((d) => d.title)).toEqual(['Pecho y espalda', 'Glúteo y cuádriceps', 'Hombro y brazos', 'Glúteo y femoral']);
+    expect(plan.strengthCount).toBe(4);
+    // Glúteo y femoral incluye trabajo de femoral (curl o peso muerto rumano)
+    const gf = strength[3]!.exercises.map((e) => e.exerciseId);
+    expect(gf.some((id) => ['peso-muerto-rumano', 'curl-femoral-maquina'].includes(id))).toBe(true);
+  });
+
+  it('UT-GEN-16: custom split repeats alternate variants and is capped leaving one rest day', () => {
+    const plan = generateWeek({
+      survey: {
+        ...BASE_SURVEY,
+        availableDays: [1, 2, 3, 4, 5, 6, 7],
+        sports: [],
+        splitMode: 'custom',
+        dayFocuses: ['FB-A', 'FB-A', 'FB-A', 'FB-A', 'FB-A', 'FB-A', 'FB-A'],
+      },
+    });
+    const templates = plan.days.filter((d) => d.kind === 'fuerza').map((d) => d.template);
+    expect(templates).toHaveLength(6);
+    expect(templates.slice(0, 3)).toEqual(['FB-A', 'FB-B', 'FB-C']);
+    expect(plan.message).toMatch(/solo caben 6/);
+  });
+
+  it('UT-GEN-17: disliked exercises are never scheduled and favorites win', () => {
+    const plan = generateWeek({
+      survey: { ...BASE_SURVEY, sports: [] },
+      dislikes: ['press-banca-barra', 'sentadilla-barra'],
+      favorites: ['hip-thrust'],
+    });
+    const ids = plan.days.flatMap((d) => d.exercises.map((e) => e.exerciseId));
+    expect(ids).not.toContain('press-banca-barra');
+    expect(ids).not.toContain('sentadilla-barra');
+    expect(ids).toContain('hip-thrust');
+  });
+
+  it('UT-GEN-18: priority muscles add volume and turn auto leg days into glute days', () => {
+    const plain = generateWeek({ survey: BASE_SURVEY });
+    const prio = generateWeek({ survey: { ...BASE_SURVEY, priorityMuscles: ['gluteos', 'espalda'] } });
+    expect(prio.days.filter((d) => d.kind === 'fuerza').map((d) => d.template)).toEqual([
+      'TORSO-A',
+      'GLUTEO-CUAD',
+      'TORSO-B',
+      'GLUTEO-FEMORAL',
+    ]);
+    const backSets = (p: typeof plain) =>
+      p.days
+        .filter((d) => d.template?.startsWith('TORSO'))
+        .flatMap((d) => d.exercises)
+        .filter((e) => e.slotPattern === 'tiron_h' || e.slotPattern === 'tiron_v')
+        .reduce((s, e) => s + e.sets, 0);
+    expect(backSets(prio)).toBeGreaterThan(backSets(plain));
+  });
+
+  it('UT-GEN-19: mid-week regeneration only plans remaining days and complements what was done', () => {
+    const survey: WeeklySurveyInput = { ...BASE_SURVEY, availableDays: [1, 2, 3, 4, 5, 6], sports: [] };
+    expect(generateWeek({ survey }).strengthCount).toBe(5);
+
+    // Lunes ya hizo Torso A con press de banca; regenera el jueves.
+    const regen = generateWeek({
+      survey,
+      progress: {
+        fromDate: '2026-12-24',
+        done: [{ date: '2026-12-21', template: 'TORSO-A' }],
+        usedExerciseIds: ['press-banca-barra'],
+      },
+    });
+    const planned = regen.days.filter((d) => d.kind === 'fuerza');
+    expect(planned.every((d) => d.date >= '2026-12-24')).toBe(true);
+    expect(planned.map((d) => d.template)).not.toContain('TORSO-A');
+    expect(planned.length).toBe(Math.min(3, regen.strengthCount - 1));
+    expect(planned.flatMap((d) => d.exercises.map((e) => e.exerciseId))).not.toContain('press-banca-barra');
+    expect(regen.message).toMatch(/Ya llevas 1 entreno/);
   });
 });

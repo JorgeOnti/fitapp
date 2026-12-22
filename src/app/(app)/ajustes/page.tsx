@@ -11,7 +11,8 @@ const LINKS = [
   ['/ajustes/privacidad', '🔒', 'Privacidad'],
   ['/ajustes/notificaciones', '🔔', 'Notificaciones'],
   ['/ajustes/reacciones-y-mensajes', '💬', 'Reacciones y mensajes'],
-  ['/ajustes/ejercicios', '🏋️', 'Favoritos y personalizados'],
+  ['/ajustes/gustos', '👍', 'Mis ejercicios (gustos)'],
+  ['/ajustes/ejercicios', '🏋️', 'Ejercicios personalizados'],
   ['/ajustes/equipo', '💞', 'Equipo y comodines'],
 ] as const;
 

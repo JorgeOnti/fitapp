@@ -2,7 +2,7 @@
 
 import { Camera, CheckCircle2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BigButton } from '@/components/ui/BigButton';
 import { Chip } from '@/components/ui/Chip';
 import { ChipGroup } from '@/components/ui/ChipGroup';
@@ -11,6 +11,7 @@ import { NoteToggle } from '@/components/ui/NoteToggle';
 import { useToast } from '@/components/ui/Toast';
 import { formatWeight } from '@/domain/units';
 import { compressWorkoutImage } from '@/lib/image';
+import { cancelRestPush, clearLiveNotification, getLiveWorkout, publishLiveWorkout } from '@/lib/live-workout';
 import { flushOutbox } from '@/lib/outbox';
 import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
 import { removeLocalSession } from '@/lib/workout-store';
@@ -55,6 +56,20 @@ export function WorkoutSummaryClient({
       : null
   );
 
+  function endLiveWorkout() {
+    if (getLiveWorkout()?.sessionId === view.session.id) publishLiveWorkout(null);
+    cancelRestPush(true);
+    void clearLiveNotification();
+  }
+
+  useEffect(() => {
+    if (alreadyDone) {
+      endLiveWorkout();
+      void removeLocalSession(view.session.id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alreadyDone]);
+
   async function handlePhotoPick(file: File | null) {
     if (!file) return;
     setPhotoUploading(true);
@@ -94,6 +109,7 @@ export function WorkoutSummaryClient({
       return;
     }
     await removeLocalSession(view.session.id);
+    endLiveWorkout();
     setDoneData({
       activeMinutes: res.data.activeMinutes,
       volumeKg: res.data.volumeKg,

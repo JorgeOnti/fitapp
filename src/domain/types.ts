@@ -78,7 +78,46 @@ export type TemplateId =
   | 'PIERNA-A'
   | 'PIERNA-B'
   | 'EMPUJE'
-  | 'TIRON';
+  | 'TIRON'
+  | 'PECHO-ESPALDA'
+  | 'PECHO-TRICEPS'
+  | 'HOMBRO-TRICEPS'
+  | 'HOMBRO-BRAZOS'
+  | 'ESPALDA-HOMBRO'
+  | 'BRAZOS'
+  | 'GLUTEO-CUAD'
+  | 'GLUTEO-FEMORAL'
+  | 'GLUTEO';
+
+/**
+ * Músculo objetivo fino (solo dominio). Separa glúteo y femoral, que en la base de datos
+ * comparten gluteos_femorales, para poder armar días tipo "glúteo + cuádriceps".
+ */
+export type MuscleTarget =
+  | 'pecho'
+  | 'espalda'
+  | 'hombros'
+  | 'biceps'
+  | 'triceps'
+  | 'cuadriceps'
+  | 'gluteos'
+  | 'femorales'
+  | 'gemelos'
+  | 'core';
+
+/** Músculos que el usuario puede marcar como prioridad en la encuesta semanal. */
+export type PriorityMuscle =
+  | 'pecho'
+  | 'espalda'
+  | 'hombros'
+  | 'brazos'
+  | 'gluteos'
+  | 'cuadriceps'
+  | 'femorales'
+  | 'core';
+
+/** auto: la app elige la división. custom: el usuario elige qué toca cada día de entreno. */
+export type SplitMode = 'auto' | 'custom';
 
 export type IsoDow = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export type SurveyDuration = 30 | 45 | 60 | 75;
@@ -97,6 +136,8 @@ export interface Exercise {
   incrementKg: number | null;
   incrementLb: number | null;
   techniqueTips: string[];
+  /** Músculos objetivo finos (el primero es el principal). Si falta se deriva de primaryMuscle. */
+  targets?: MuscleTarget[];
 }
 
 export interface Sport {
@@ -174,6 +215,25 @@ export interface WeeklySurveyInput {
   sports: SurveySportEntry[];
   focus: TrainingFocus;
   pains: PainZone[];
+  /** Por defecto auto. */
+  splitMode?: SplitMode;
+  /** Solo con splitMode custom: lista ordenada de días de entreno (TemplateId). */
+  dayFocuses?: TemplateId[];
+  /** Músculos a los que se les da más volumen esta semana. */
+  priorityMuscles?: PriorityMuscle[];
+}
+
+/**
+ * Lo que ya se entrenó en la semana. Se usa al regenerar el plan a media semana para que
+ * el resto de la semana complemente lo hecho y no lo repita.
+ */
+export interface WeekProgress {
+  /** Primer día que se puede (re)planear. Los anteriores se respetan tal cual. */
+  fromDate: string;
+  /** Sesiones de fuerza ya registradas esta semana (sus días no se reemplazan). */
+  done: { date: string; template: TemplateId | null }[];
+  /** Ejercicios ya usados esta semana (para variar). */
+  usedExerciseIds: string[];
 }
 
 export interface PartnerAvailability {

@@ -1,88 +1,85 @@
 'use client';
 
-import { Check, Copy, Pause, Plus, Trash2 } from 'lucide-react';
+import {
+  Bell,
+  Check,
+  Copy,
+  Flame,
+  Home,
+  MoreVertical,
+  Pause,
+  Plus,
+  Sun,
+  ThumbsDown,
+  Timer,
+  Trash2,
+  X,
+} from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BigButton } from '@/components/ui/BigButton';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Chip } from '@/components/ui/Chip';
+import { ChipGroup } from '@/components/ui/ChipGroup';
+import { Stepper } from '@/components/ui/Stepper';
 import { useToast } from '@/components/ui/Toast';
-import { playRestChime, vibrate } from '@/lib/haptics';
+import { playRestChime, unlockAudio, vibrate } from '@/lib/haptics';
+import {
+  buildSnapshot,
+  cancelRestPush,
+  clearLiveNotification,
+  describeSet,
+  nextPendingSet,
+  notificationsAllowed,
+  publishLiveWorkout,
+  readKeepAwakePref,
+  requestWakeLock,
+  wakeLockSupported,
+  writeKeepAwakePref,
+} from '@/lib/live-workout';
 import { enqueueOutboxOp, flushOutbox, subscribeOutbox } from '@/lib/outbox';
 import {
   adjustRestTimer,
-  clearRestTimer,
+  createRestTimer,
   formatTimerMMSS,
   getRemainingRestSeconds,
+  persistRestTimer,
   readRestTimer,
-  startRestTimer,
   type RestTimerState,
 } from '@/lib/rest-timer';
 import {
   getLocalSession,
   saveLocalSession,
+  type LocalCardioEntry,
   type LocalExerciseState,
   type LocalSessionState,
   type LocalSetState,
 } from '@/lib/workout-store';
-import { finishSession } from '@/server/actions/workout';
+import { setExercisePreference } from '@/server/actions/preferences';
+import { finishSession, getExerciseGhosts } from '@/server/actions/workout';
 import type { SessionForLoggingView } from '@/server/queries/workout';
 import type { Tables } from '@/types/database';
+import {
+  CARDIO_LABEL,
+  CARDIO_OPTIONS,
+  WARMUP_MINUTES,
+  buildInitialLocalState,
+  fmtNum,
+  ghostFor,
+  newSet,
+  nextSetIndex,
+  normalizeLocal,
+  sortSets,
+  summarizeGhosts,
+  warmupTips,
+} from './workout-helpers';
 
-function buildInitialLocalState(view: SessionForLoggingView): LocalSessionState {
-  const unit = view.viewerUnit;
-  const exercises: LocalExerciseState[] = view.exercises.map((ex) => {
-    const loadType = ex.exercise?.load_type ?? 'ext';
-    const doneSets = ex.sets;
-    const count = Math.max(ex.planned_sets, doneSets.length, 1);
-    const sets: LocalSetState[] = [];
-    for (let i = 0; i < count; i++) {
-      const existing = doneSets.find((s) => s.set_index === i + 1);
-      const ghost = ex.ghostSets[i] ?? ex.ghostSets[ex.ghostSets.length - 1] ?? null;
-      sets.push({
-        id: existing?.id ?? crypto.randomUUID(),
-        setIndex: i + 1,
-        weightInput: existing?.displayWeight ?? null,
-        unit: existing ? unit : null,
-        reps: existing?.reps ?? null,
-        seconds: existing?.seconds ?? null,
-        isWarmup: existing?.is_warmup ?? false,
-        completed: Boolean(existing),
-        completedAt: existing?.completed_at ?? null,
-        ghostWeight: ghost?.displayWeight ?? null,
-        ghostReps: ghost?.reps ?? (loadType === 'tiempo' ? null : ex.reps_min),
-        ghostSeconds: ghost?.seconds ?? (loadType === 'tiempo' ? ex.reps_min : null),
-      });
-    }
-    return {
-      id: ex.id,
-      exerciseId: ex.exercise_id,
-      name: ex.exercise?.name ?? ex.exercise_id,
-      loadType,
-      incrementKg: ex.exercise?.increment_kg !== null && ex.exercise?.increment_kg !== undefined ? Number(ex.exercise.increment_kg) : 2.5,
-      incrementLb: ex.exercise?.increment_lb !== null && ex.exercise?.increment_lb !== undefined ? Number(ex.exercise.increment_lb) : 5,
-      position: ex.position,
-      plannedSets: ex.planned_sets,
-      repsMin: ex.reps_min,
-      repsMax: ex.reps_max,
-      restSeconds: ex.rest_seconds,
-      sets,
-    };
-  });
+type CardioType = LocalCardioEntry['cardioType'];
+type CardioIntensity = LocalCardioEntry['intensity'];
 
-  return {
-    sessionId: view.session.id,
-    planDayId: view.session.plan_day_id,
-    date: view.session.date,
-    title: view.session.title,
-    template: view.session.template,
-    isLight: view.session.is_light,
-    startedAt: view.session.started_at,
-    viewerUnit: unit,
-    exercises,
-    pendingFinish: null,
-    updatedAt: Date.now(),
-  };
+function setDone(s: LocalSetState) {
+  return s.completed;
 }
 
 export function WorkoutLoggerClient({
@@ -95,254 +92,510 @@ export function WorkoutLoggerClient({
   const router = useRouter();
   const { showToast } = useToast();
   const [session, setSession] = useState<LocalSessionState>(() => buildInitialLocalState(view));
+  const sessionRef = useRef(session);
   const [restTimer, setRestTimer] = useState<RestTimerState | null>(null);
-  const [restSecondsLeft, setRestSecondsLeft] = useState(0);
-  const [elapsedSec, setElapsedSec] = useState(0);
+  const restTimerRef = useRef(restTimer);
+  useEffect(() => {
+    sessionRef.current = session;
+    restTimerRef.current = restTimer;
+  }, [session, restTimer]);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [pendingOps, setPendingOps] = useState(0);
   const [offlineMsg, setOfflineMsg] = useState<string | null>(null);
-  const [addExOpen, setAddExOpen] = useState(false);
-  const [search, setSearch] = useState('');
+  const [flash, setFlash] = useState<string | null>(null);
 
-  // Restaurar estado local de IndexedDB + cronómetro persistido
+  const [exSheet, setExSheet] = useState<{ mode: 'add' } | { mode: 'swap'; exId: string } | null>(null);
+  const [search, setSearch] = useState('');
+  const [exMenuId, setExMenuId] = useState<string | null>(null);
+  const [setMenu, setSetMenu] = useState<{ exId: string; setId: string } | null>(null);
+  const [cardioOpen, setCardioOpen] = useState(false);
+  const [cardioType, setCardioType] = useState<CardioType>('caminata');
+  const [cardioMin, setCardioMin] = useState(10);
+  const [cardioIntensity, setCardioIntensity] = useState<CardioIntensity>('moderada');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [keepAwake, setKeepAwake] = useState(true);
+  const [showNotifTip, setShowNotifTip] = useState(false);
+
+  // ---------- Persistencia ----------
+  function update(fn: (prev: LocalSessionState) => LocalSessionState) {
+    setSession((prev) => {
+      const next = fn(prev);
+      void saveLocalSession(next);
+      return next;
+    });
+  }
+
+  function updateExercise(exId: string, fn: (ex: LocalExerciseState) => LocalExerciseState) {
+    update((prev) => ({ ...prev, exercises: prev.exercises.map((ex) => (ex.id === exId ? fn(ex) : ex)) }));
+  }
+
+  function setTimer(next: RestTimerState | null) {
+    setRestTimer(next);
+    void persistRestTimer(next);
+  }
+
+  async function reloadFromDevice() {
+    const [local, timer] = await Promise.all([getLocalSession(view.session.id), readRestTimer()]);
+    if (local) setSession(normalizeLocal(local, view));
+    setRestTimer(timer && timer.sessionId === view.session.id && timer.endsAtMs > Date.now() ? timer : null);
+  }
+
+  // Restaurar estado local (IndexedDB) y temporizador.
   useEffect(() => {
     let mounted = true;
-    void getLocalSession(view.session.id).then((local) => {
+    void Promise.all([getLocalSession(view.session.id), readRestTimer()]).then(([local, timer]) => {
       if (!mounted) return;
       if (local) {
         const serverUpdated = new Date(view.session.started_at).getTime();
         if (local.updatedAt >= serverUpdated && local.exercises.length >= view.exercises.length) {
-          setSession(local);
+          setSession(normalizeLocal(local, view));
         }
       }
-      const savedTimer = readRestTimer();
-      if (savedTimer && savedTimer.sessionId === view.session.id) {
-        const rem = getRemainingRestSeconds(savedTimer);
-        if (rem > 0) {
-          setRestTimer(savedTimer);
-          setRestSecondsLeft(rem);
-        } else {
-          clearRestTimer();
-        }
+      if (timer && timer.sessionId === view.session.id && timer.endsAtMs > Date.now()) {
+        setRestTimer(timer);
       }
+      setKeepAwake(readKeepAwakePref());
+      setShowNotifTip(
+        typeof Notification !== 'undefined' &&
+          Notification.permission !== 'granted' &&
+          window.localStorage.getItem('fitapp-notif-tip') !== '0'
+      );
     });
-
     const unsub = subscribeOutbox(setPendingOps);
     return () => {
       mounted = false;
       unsub();
     };
-  }, [view.session.id, view.session.started_at, view.exercises.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.session.id]);
 
-  // Cronómetro total + descanso
+  // Al volver a la app: recargar lo que haya cambiado (p. ej. serie marcada desde la notificación).
   useEffect(() => {
-    const startMs = new Date(session.startedAt).getTime();
-    const tick = () => {
-      setElapsedSec(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
-      if (restTimer) {
-        const rem = getRemainingRestSeconds(restTimer);
-        setRestSecondsLeft(rem);
-        if (rem === 0) {
-          clearRestTimer();
-          setRestTimer(null);
-          vibrate([80, 40, 80]);
-          playRestChime();
-        }
-      }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void reloadFromDevice();
     };
-    tick();
-    const id = setInterval(tick, 1000);
+    const onSwMessage = (e: MessageEvent) => {
+      if ((e.data as { type?: string } | null)?.type === 'fitapp:workout-updated') void reloadFromDevice();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    navigator.serviceWorker?.addEventListener('message', onSwMessage);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      navigator.serviceWorker?.removeEventListener('message', onSwMessage);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.session.id]);
+
+  // Publicar el estado en vivo (banner, notificación en pantalla de bloqueo, aviso push).
+  useEffect(() => {
+    publishLiveWorkout(buildSnapshot(session, restTimer));
+  }, [session, restTimer]);
+
+  // Pantalla siempre encendida durante el entreno (si el navegador lo permite).
+  useEffect(() => {
+    if (!keepAwake || !wakeLockSupported()) return;
+    let sentinel: Awaited<ReturnType<typeof requestWakeLock>> = null;
+    let cancelled = false;
+    const acquire = async () => {
+      if (document.visibilityState !== 'visible') return;
+      const s = await requestWakeLock();
+      if (cancelled) void s?.release();
+      else sentinel = s;
+    };
+    void acquire();
+    const onVis = () => void acquire();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVis);
+      void sentinel?.release();
+    };
+  }, [keepAwake]);
+
+  // Reloj: cronómetro total, fin del descanso y del calentamiento.
+  useEffect(() => {
+    const id = setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      const timer = restTimerRef.current;
+      if (timer && timer.endsAtMs <= now) {
+        setTimer(null);
+        const next = nextPendingSet(sessionRef.current);
+        setFlash(`⏰ ¡A darle! ${describeSet(next)}`);
+        setTimeout(() => setFlash(null), 6000);
+      }
+      const w = sessionRef.current.warmup;
+      if (w?.status === 'running' && w.endsAtMs !== null && w.endsAtMs <= now) {
+        update((prev) => ({ ...prev, warmup: { status: 'done', endsAtMs: null } }));
+        vibrate([120, 60, 120]);
+        playRestChime();
+        setFlash('🔥 Calentamiento listo · ¡a entrenar!');
+        setTimeout(() => setFlash(null), 5000);
+      }
+    }, 1000);
     return () => clearInterval(id);
-  }, [session.startedAt, restTimer]);
+  }, []);
 
   // Auto-sincronizar y completar pendiente al recuperar conexión (PWA-03)
   useEffect(() => {
     const onOnline = async () => {
       setOfflineMsg(null);
       const res = await flushOutbox();
-      if (res.ok && session.pendingFinish) {
+      const current = sessionRef.current;
+      if (res.ok && current.pendingFinish) {
         const fin = await finishSession({
-          sessionId: session.sessionId,
-          effort: session.pendingFinish.effort,
-          note: session.pendingFinish.note ?? null,
+          sessionId: current.sessionId,
+          effort: current.pendingFinish.effort,
+          note: current.pendingFinish.note ?? null,
         });
         if (fin.ok) {
-          const cleared = { ...session, pendingFinish: null };
-          setSession(cleared);
-          await saveLocalSession(cleared);
-          router.push(`/entreno/${session.sessionId}/resumen`);
+          update((prev) => ({ ...prev, pendingFinish: null }));
+          router.push(`/entreno/${current.sessionId}/resumen`);
         }
       }
     };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
-  }, [session, router]);
+  }, [router]);
 
-  const filteredCatalog = useMemo(
-    () => catalog.filter((e) => e.name.toLowerCase().includes(search.trim().toLowerCase())),
-    [catalog, search]
-  );
-
-  async function persist(next: LocalSessionState) {
-    setSession(next);
-    await saveLocalSession(next);
-  }
-
-  function updateSetField(exId: string, setId: string, patch: Partial<LocalSetState>) {
-    const next: LocalSessionState = {
-      ...session,
-      exercises: session.exercises.map((ex) =>
-        ex.id !== exId
-          ? ex
-          : {
-              ...ex,
-              sets: ex.sets.map((s) => (s.id === setId ? { ...s, ...patch } : s)),
-            }
-      ),
-      updatedAt: session.updatedAt,
-    };
-    void persist(next);
-  }
-
-  function toggleCompleteSet(ex: LocalExerciseState, s: LocalSetState) {
-    if (s.completed) {
-      updateSetField(ex.id, s.id, { completed: false, completedAt: null });
-      void enqueueOutboxOp({ op: 'delete_set', id: s.id });
-      return;
-    }
-
-    const weightInput =
-      ex.loadType === 'tiempo'
-        ? null
-        : s.weightInput ?? s.ghostWeight ?? (ex.loadType === 'ext' ? 0 : null);
-    const reps = ex.loadType === 'tiempo' ? null : s.reps ?? s.ghostReps ?? ex.repsMin;
-    const seconds = ex.loadType === 'tiempo' ? s.seconds ?? s.ghostSeconds ?? ex.repsMin : null;
-    const completedAt = new Date().toISOString();
-
-    updateSetField(ex.id, s.id, {
-      weightInput,
-      unit: weightInput !== null ? session.viewerUnit : null,
-      reps,
-      seconds,
-      completed: true,
-      completedAt,
-    });
-
-    vibrate(25);
-    const nextTimer = startRestTimer(session.sessionId, ex.restSeconds);
-    setRestTimer(nextTimer);
-    setRestSecondsLeft(getRemainingRestSeconds(nextTimer));
-
+  const elapsedSec = Math.max(0, Math.floor((nowMs - new Date(session.startedAt).getTime()) / 1000));
+  const restSecondsLeft = getRemainingRestSeconds(restTimer, nowMs);
+  const nextInfo = useMemo(() => nextPendingSet(session), [session]);
+  // ---------- Series ----------
+  function upsertOp(ex: LocalExerciseState, s: LocalSetState) {
     void enqueueOutboxOp({
       op: 'upsert_set',
       id: s.id,
       sessionExerciseId: ex.id,
       sessionId: session.sessionId,
       setIndex: s.setIndex,
+      weightInput: s.weightInput,
+      unit: s.weightInput !== null ? session.viewerUnit : null,
+      reps: s.reps,
+      seconds: s.seconds,
+      isWarmup: s.isWarmup,
+      completedAt: s.completedAt ?? new Date().toISOString(),
+    });
+  }
+
+  /** Copia un peso a las series siguientes que aún no tienen uno propio. */
+  function propagateWeight(sets: LocalSetState[], fromId: string, weight: number | null): LocalSetState[] {
+    const from = sets.findIndex((s) => s.id === fromId);
+    if (from === -1 || weight === null) return sets;
+    return sets.map((s, i) =>
+      i > from && !s.completed && !s.isWarmup && s.weightInput === null ? { ...s, ghostWeight: weight } : s
+    );
+  }
+
+  function patchSet(ex: LocalExerciseState, setId: string, patch: Partial<LocalSetState>, propagate?: number | null) {
+    updateExercise(ex.id, (item) => {
+      let sets = item.sets.map((s) => (s.id === setId ? { ...s, ...patch } : s));
+      if (propagate !== undefined) sets = propagateWeight(sets, setId, propagate);
+      return { ...item, sets };
+    });
+    // Si la serie ya estaba hecha, guardar también la corrección.
+    const original = ex.sets.find((s) => s.id === setId);
+    if (original?.completed && patch.completed !== false) {
+      upsertOp(ex, { ...original, ...patch });
+    }
+  }
+
+  function toggleCompleteSet(ex: LocalExerciseState, s: LocalSetState) {
+    unlockAudio();
+    if (s.completed) {
+      patchSet(ex, s.id, { completed: false, completedAt: null });
+      void enqueueOutboxOp({ op: 'delete_set', id: s.id });
+      return;
+    }
+    const weightInput =
+      ex.loadType === 'tiempo' ? null : s.weightInput ?? s.ghostWeight ?? (ex.loadType === 'ext' ? 0 : null);
+    const reps = ex.loadType === 'tiempo' ? null : s.reps ?? s.ghostReps ?? ex.repsMin;
+    const seconds = ex.loadType === 'tiempo' ? s.seconds ?? s.ghostSeconds ?? ex.repsMin : null;
+    const done: LocalSetState = {
+      ...s,
       weightInput,
       unit: weightInput !== null ? session.viewerUnit : null,
       reps,
       seconds,
-      isWarmup: s.isWarmup,
-      completedAt,
-    });
+      completed: true,
+      completedAt: new Date().toISOString(),
+    };
+    updateExercise(ex.id, (item) => ({
+      ...item,
+      sets: propagateWeight(
+        item.sets.map((x) => (x.id === s.id ? done : x)),
+        s.id,
+        s.isWarmup ? null : weightInput
+      ),
+    }));
+    const w = session.warmup;
+    if (w && (w.status === 'pending' || w.status === 'running') && !s.isWarmup) {
+      update((prev) => ({ ...prev, warmup: { status: 'skipped', endsAtMs: null } }));
+    }
+    vibrate(25);
+    const rest = s.isWarmup ? Math.min(60, ex.restSeconds) : ex.restSeconds;
+    setTimer(createRestTimer(session.sessionId, rest));
+    upsertOp(ex, done);
   }
 
-  function duplicateLastSet(ex: LocalExerciseState) {
-    const done = ex.sets.filter((s) => s.completed);
-    const source = done[done.length - 1] ?? ex.sets[ex.sets.length - 1];
-    const newSet: LocalSetState = {
-      id: crypto.randomUUID(),
-      setIndex: ex.sets.length + 1,
-      weightInput: source?.weightInput ?? source?.ghostWeight ?? null,
-      unit: source?.unit ?? session.viewerUnit,
-      reps: source?.reps ?? source?.ghostReps ?? ex.repsMin,
-      seconds: source?.seconds ?? source?.ghostSeconds ?? null,
-      isWarmup: false,
-      completed: false,
-      completedAt: null,
-      ghostWeight: source?.weightInput ?? source?.ghostWeight ?? null,
-      ghostReps: source?.reps ?? source?.ghostReps ?? ex.repsMin,
-      ghostSeconds: source?.seconds ?? source?.ghostSeconds ?? null,
-    };
-    const next: LocalSessionState = {
-      ...session,
-      exercises: session.exercises.map((item) =>
-        item.id === ex.id ? { ...item, sets: [...item.sets, newSet] } : item
-      ),
-      updatedAt: Date.now(),
-    };
-    void persist(next);
-    showToast({ message: 'Serie duplicada' });
+  function setWeight(ex: LocalExerciseState, s: LocalSetState, value: number | null) {
+    patchSet(ex, s.id, { weightInput: value, unit: value !== null ? session.viewerUnit : null }, s.isWarmup ? undefined : value);
+  }
+
+  function setRepsOrSeconds(ex: LocalExerciseState, s: LocalSetState, value: number | null) {
+    if (ex.loadType === 'tiempo') patchSet(ex, s.id, { seconds: value });
+    else patchSet(ex, s.id, { reps: value });
   }
 
   function stepValue(ex: LocalExerciseState, s: LocalSetState, field: 'weight' | 'reps', dir: -1 | 1) {
     if (field === 'weight') {
       const inc = session.viewerUnit === 'kg' ? (ex.incrementKg ?? 2.5) : (ex.incrementLb ?? 5);
       const base = s.weightInput ?? s.ghostWeight ?? 0;
-      const next = Math.max(0, Math.round((base + dir * inc) * 100) / 100);
-      updateSetField(ex.id, s.id, { weightInput: next, unit: session.viewerUnit });
+      setWeight(ex, s, Math.max(0, Math.round((base + dir * inc) * 100) / 100));
     } else if (ex.loadType === 'tiempo') {
       const base = s.seconds ?? s.ghostSeconds ?? ex.repsMin;
-      updateSetField(ex.id, s.id, { seconds: Math.max(5, base + dir * 5) });
+      setRepsOrSeconds(ex, s, Math.max(5, base + dir * 5));
     } else {
       const base = s.reps ?? s.ghostReps ?? ex.repsMin;
-      updateSetField(ex.id, s.id, { reps: Math.max(0, base + dir) });
+      setRepsOrSeconds(ex, s, Math.max(0, base + dir));
     }
   }
 
-  function addExerciseToSession(exRow: Tables<'exercises'>) {
-    const newId = crypto.randomUUID();
-    const newEx: LocalExerciseState = {
-      id: newId,
+  function onTypeNumber(ex: LocalExerciseState, s: LocalSetState, field: 'w' | 'r', raw: string) {
+    const key = `${s.id}:${field}`;
+    setDrafts((d) => ({ ...d, [key]: raw }));
+    const normalized = raw.replace(',', '.').trim();
+    if (normalized === '') {
+      if (field === 'w') setWeight(ex, s, null);
+      else setRepsOrSeconds(ex, s, null);
+      return;
+    }
+    const n = Number(normalized);
+    if (!Number.isFinite(n) || n < 0) return;
+    if (field === 'w') setWeight(ex, s, Math.min(1000, Math.round(n * 100) / 100));
+    else setRepsOrSeconds(ex, s, Math.min(ex.loadType === 'tiempo' ? 3600 : 200, Math.round(n)));
+  }
+
+  function clearDraft(setId: string, field: 'w' | 'r') {
+    setDrafts((d) => {
+      const copy = { ...d };
+      delete copy[`${setId}:${field}`];
+      return copy;
+    });
+  }
+
+  function addSet(ex: LocalExerciseState) {
+    const work = ex.sets.filter((s) => !s.isWarmup);
+    const source = work[work.length - 1];
+    const ghost = source
+      ? {
+          ghostWeight: source.weightInput ?? source.ghostWeight,
+          ghostReps: source.reps ?? source.ghostReps,
+          ghostSeconds: source.seconds ?? source.ghostSeconds,
+        }
+      : ghostFor(0, [], ex.loadType, ex.repsMin, ex.suggestedWeight ?? null);
+    updateExercise(ex.id, (item) => ({ ...item, sets: [...item.sets, newSet(nextSetIndex(item), ghost)] }));
+  }
+
+  function duplicateSet(ex: LocalExerciseState, s: LocalSetState) {
+    const ghost = {
+      ghostWeight: s.weightInput ?? s.ghostWeight,
+      ghostReps: s.reps ?? s.ghostReps,
+      ghostSeconds: s.seconds ?? s.ghostSeconds,
+    };
+    updateExercise(ex.id, (item) => ({
+      ...item,
+      sets: sortSets([...item.sets, newSet(nextSetIndex(item), ghost, s.isWarmup)]),
+    }));
+    showToast({ message: 'Serie duplicada' });
+  }
+
+  function deleteSet(ex: LocalExerciseState, s: LocalSetState) {
+    updateExercise(ex.id, (item) => ({ ...item, sets: item.sets.filter((x) => x.id !== s.id) }));
+    if (s.completed) void enqueueOutboxOp({ op: 'delete_set', id: s.id });
+    showToast({
+      message: 'Serie eliminada',
+      onUndo: () => {
+        updateExercise(ex.id, (item) => ({ ...item, sets: sortSets([...item.sets, s]) }));
+        if (s.completed) upsertOp(ex, s);
+      },
+    });
+  }
+
+  function toggleWarmup(ex: LocalExerciseState, s: LocalSetState) {
+    const next = { ...s, isWarmup: !s.isWarmup };
+    updateExercise(ex.id, (item) => ({
+      ...item,
+      sets: sortSets(item.sets.map((x) => (x.id === s.id ? next : x))),
+    }));
+    if (s.completed) upsertOp(ex, next);
+  }
+
+  function addWarmupSets(ex: LocalExerciseState) {
+    const firstWork = ex.sets.find((s) => !s.isWarmup);
+    const base = firstWork ? (firstWork.weightInput ?? firstWork.ghostWeight) : null;
+    const inc = session.viewerUnit === 'kg' ? (ex.incrementKg ?? 2.5) : (ex.incrementLb ?? 5);
+    const round = (w: number) => Math.max(0, Math.round(w / inc) * inc);
+    const idx = nextSetIndex(ex);
+    const sets = [
+      newSet(idx, { ghostWeight: base ? round(base * 0.5) : null, ghostReps: 10, ghostSeconds: null }, true),
+      newSet(idx + 1, { ghostWeight: base ? round(base * 0.7) : null, ghostReps: 5, ghostSeconds: null }, true),
+    ];
+    updateExercise(ex.id, (item) => ({ ...item, sets: sortSets([...item.sets, ...sets]) }));
+    showToast({ message: 'Agregamos 2 series de calentamiento (W) al 50% y 70%' });
+  }
+
+  function applySuggested(ex: LocalExerciseState) {
+    const w = ex.suggestedWeight;
+    if (w == null) return;
+    updateExercise(ex.id, (item) => ({
+      ...item,
+      sets: item.sets.map((s) => (!s.completed && !s.isWarmup && s.weightInput === null ? { ...s, ghostWeight: w } : s)),
+    }));
+  }
+
+  // ---------- Ejercicios ----------
+  function buildNewExercise(exRow: Tables<'exercises'>, position: number, base?: LocalExerciseState): LocalExerciseState {
+    const isTime = exRow.load_type === 'tiempo';
+    const repsMin = base?.repsMin ?? (isTime ? 30 : 8);
+    const count = Math.max(1, base?.plannedSets ?? 3);
+    return {
+      id: crypto.randomUUID(),
       exerciseId: exRow.id,
       name: exRow.name,
       loadType: exRow.load_type,
       incrementKg: exRow.increment_kg !== null ? Number(exRow.increment_kg) : 2.5,
       incrementLb: exRow.increment_lb !== null ? Number(exRow.increment_lb) : 5,
-      position: session.exercises.length + 1,
-      plannedSets: 3,
-      repsMin: exRow.load_type === 'tiempo' ? 30 : 8,
-      repsMax: exRow.load_type === 'tiempo' ? 45 : 12,
-      restSeconds: 90,
-      sets: [1, 2, 3].map((idx) => ({
-        id: crypto.randomUUID(),
-        setIndex: idx,
-        weightInput: null,
-        unit: null,
-        reps: null,
-        seconds: null,
-        isWarmup: false,
-        completed: false,
-        completedAt: null,
-        ghostWeight: null,
-        ghostReps: exRow.load_type === 'tiempo' ? null : 10,
-        ghostSeconds: exRow.load_type === 'tiempo' ? 30 : null,
-      })),
+      position,
+      plannedSets: count,
+      repsMin,
+      repsMax: base?.repsMax ?? (isTime ? 45 : 12),
+      restSeconds: base?.restSeconds ?? 90,
+      sets: Array.from({ length: count }, (_, i) => newSet(i + 1, ghostFor(0, [], exRow.load_type, repsMin, null))),
+      lastSummary: null,
+      suggestedWeight: null,
+      progressionHint: null,
     };
-    const next = {
-      ...session,
-      exercises: [...session.exercises, newEx],
-      updatedAt: session.updatedAt,
-    };
-    void persist(next);
-    void enqueueOutboxOp({
-      op: 'upsert_session_exercise',
-      id: newId,
-      sessionId: session.sessionId,
-      exerciseId: exRow.id,
-      position: newEx.position,
-      plannedSets: newEx.plannedSets,
-      repsMin: newEx.repsMin,
-      repsMax: newEx.repsMax,
-      restSeconds: newEx.restSeconds,
-    });
-    setAddExOpen(false);
   }
 
+  function enqueueExercise(ex: LocalExerciseState) {
+    void enqueueOutboxOp({
+      op: 'upsert_session_exercise',
+      id: ex.id,
+      sessionId: session.sessionId,
+      exerciseId: ex.exerciseId,
+      position: ex.position,
+      plannedSets: ex.plannedSets,
+      repsMin: ex.repsMin,
+      repsMax: ex.repsMax,
+      restSeconds: ex.restSeconds,
+    });
+  }
+
+  /** Prellena con lo que hiciste la última vez en ese ejercicio. */
+  function loadGhostsFor(ex: LocalExerciseState) {
+    void getExerciseGhosts(ex.exerciseId)
+      .then((ghosts) => {
+        if (ghosts.length === 0) return;
+        const work = ghosts.filter((g) => !g.isWarmup);
+        updateExercise(ex.id, (item) => {
+          let k = 0;
+          return {
+            ...item,
+            lastSummary: summarizeGhosts(ghosts, item.loadType, session.viewerUnit),
+            sets: item.sets.map((s) =>
+              s.isWarmup || s.completed ? s : { ...s, ...ghostFor(k++, work, item.loadType, item.repsMin, null) }
+            ),
+          };
+        });
+      })
+      .catch(() => {});
+  }
+
+  function addExerciseToSession(exRow: Tables<'exercises'>) {
+    const position = Math.max(0, ...session.exercises.map((e) => e.position)) + 1;
+    const ex = buildNewExercise(exRow, position);
+    update((prev) => ({ ...prev, exercises: [...prev.exercises, ex] }));
+    enqueueExercise(ex);
+    loadGhostsFor(ex);
+    setExSheet(null);
+  }
+
+  function swapExercise(target: LocalExerciseState, exRow: Tables<'exercises'>) {
+    if (target.sets.some(setDone)) {
+      showToast({ message: 'Ya registraste series de este ejercicio; agrega el nuevo por separado.' });
+      return;
+    }
+    const ex = buildNewExercise(exRow, target.position, target);
+    update((prev) => ({ ...prev, exercises: prev.exercises.map((e) => (e.id === target.id ? ex : e)) }));
+    void enqueueOutboxOp({ op: 'delete_session_exercise', id: target.id });
+    enqueueExercise(ex);
+    loadGhostsFor(ex);
+    setExSheet(null);
+    showToast({ message: `Cambiado por ${exRow.name}` });
+  }
+
+  function removeExercise(ex: LocalExerciseState) {
+    update((prev) => ({ ...prev, exercises: prev.exercises.filter((item) => item.id !== ex.id) }));
+    void enqueueOutboxOp({ op: 'delete_session_exercise', id: ex.id });
+    setExMenuId(null);
+  }
+
+  async function dislikeExercise(ex: LocalExerciseState) {
+    setExMenuId(null);
+    const res = await setExercisePreference({ exerciseId: ex.exerciseId, preference: 'dislike' }).catch(() => null);
+    if (!res || !res.ok) {
+      showToast({ message: 'Sin conexión: márcalo después en Ajustes › Mis ejercicios.' });
+      return;
+    }
+    showToast({ message: 'Listo, no lo volveremos a programar.' });
+    if (!ex.sets.some(setDone)) {
+      setSearch('');
+      setExSheet({ mode: 'swap', exId: ex.id });
+    }
+  }
+
+  // ---------- Cardio ----------
+  function addCardio(entry: Omit<LocalCardioEntry, 'id'>) {
+    const item: LocalCardioEntry = { id: crypto.randomUUID(), ...entry };
+    update((prev) => ({ ...prev, cardio: [...(prev.cardio ?? []), item] }));
+    void enqueueOutboxOp(
+      {
+        op: 'log_cardio',
+        id: item.id,
+        sessionId: session.sessionId,
+        date: session.date,
+        cardioType: item.cardioType,
+        minutes: item.minutes,
+        intensity: item.intensity,
+      },
+      true
+    );
+    setCardioOpen(false);
+    showToast({ message: `Cardio agregado: ${item.minutes} min de ${CARDIO_LABEL[item.cardioType] ?? item.cardioType}` });
+  }
+
+  function deleteCardio(item: LocalCardioEntry) {
+    update((prev) => ({ ...prev, cardio: (prev.cardio ?? []).filter((c) => c.id !== item.id) }));
+    void enqueueOutboxOp({ op: 'delete_cardio', id: item.id });
+  }
+
+  // ---------- Calentamiento ----------
+  function startWarmup() {
+    unlockAudio();
+    update((prev) => ({ ...prev, warmup: { status: 'running', endsAtMs: Date.now() + WARMUP_MINUTES * 60_000 } }));
+  }
+  function endWarmup(status: 'done' | 'skipped') {
+    update((prev) => ({ ...prev, warmup: { status, endsAtMs: null } }));
+  }
+
+  // ---------- Terminar ----------
   async function handleFinishClick() {
+    setTimer(null);
+    cancelRestPush(true);
+    void clearLiveNotification();
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      const pending = { ...session, pendingFinish: { effort: 'normal' as const }, updatedAt: Date.now() };
-      await persist(pending);
+      update((prev) => ({ ...prev, pendingFinish: { effort: 'normal' } }));
       setOfflineMsg('Sin conexión · se guardará al volver');
       showToast({ message: 'Sin conexión · se guardará al volver' });
       return;
@@ -351,20 +604,81 @@ export function WorkoutLoggerClient({
     router.push(`/entreno/${session.sessionId}/resumen`);
   }
 
+  // ---------- Derivados para la UI ----------
+  const sheetTarget = exSheet?.mode === 'swap' ? session.exercises.find((e) => e.id === exSheet.exId) ?? null : null;
+  const targetMuscle = sheetTarget ? catalog.find((c) => c.id === sheetTarget.exerciseId)?.primary_muscle ?? null : null;
+  const filteredCatalog = catalog
+    .filter((e) => e.name.toLowerCase().includes(search.trim().toLowerCase()))
+    .filter((e) => !sheetTarget || e.id !== sheetTarget.exerciseId)
+    .sort((a, b) =>
+      targetMuscle ? Number(b.primary_muscle === targetMuscle) - Number(a.primary_muscle === targetMuscle) : 0
+    );
+  const menuEx = exMenuId ? session.exercises.find((e) => e.id === exMenuId) ?? null : null;
+  const menuSetEx = setMenu ? session.exercises.find((e) => e.id === setMenu.exId) ?? null : null;
+  const menuSet = setMenu && menuSetEx ? menuSetEx.sets.find((s) => s.id === setMenu.setId) ?? null : null;
+  const menuSetNumber =
+    menuSet && menuSetEx && !menuSet.isWarmup ? menuSetEx.sets.filter((s) => !s.isWarmup).indexOf(menuSet) + 1 : null;
+  const warmup = session.warmup ?? { status: 'done' as const, endsAtMs: null };
+  const warmupLeft =
+    warmup.status === 'running' && warmup.endsAtMs ? Math.max(0, Math.ceil((warmup.endsAtMs - nowMs) / 1000)) : 0;
+  const cardioEntries = session.cardio ?? [];
+  const pendingPlannedCardio = view.plannedCardio.filter(
+    (pc) => !cardioEntries.some((c) => c.cardioType === pc.cardio_type)
+  );
   return (
-    <main className="space-y-4 pb-24">
+    <main className="space-y-4 pb-32">
       <header className="flex items-center justify-between gap-2 sticky top-0 z-30 bg-[var(--bg)]/95 backdrop-blur-sm py-2">
-        <div className="min-w-0">
-          <h1 className="text-lg font-extrabold font-heading truncate">{session.title}</h1>
-          <p className="text-xs text-[var(--text-muted)] tabular-nums">
-            ⏱ {formatTimerMMSS(elapsedSec)}
-            {pendingOps > 0 ? ` · ${pendingOps} por sincronizar` : ''}
-          </p>
+        <div className="flex items-center gap-2 min-w-0">
+          <Link
+            href="/"
+            aria-label="Ir al inicio (tu entreno sigue en curso)"
+            className="min-w-[44px] min-h-[44px] rounded-full bg-[var(--surface-2)] inline-flex items-center justify-center shrink-0"
+          >
+            <Home className="w-5 h-5" aria-hidden="true" />
+          </Link>
+          <div className="min-w-0">
+            <h1 className="text-lg font-extrabold font-heading truncate">{session.title}</h1>
+            <p className="text-xs text-[var(--text-muted)] tabular-nums">
+              ⏱ {formatTimerMMSS(elapsedSec)}
+              {pendingOps > 0 ? ` · ${pendingOps} por sincronizar` : ' · guardado ✓'}
+            </p>
+          </div>
         </div>
-        <Chip selected onClick={() => void handleFinishClick()}>
-          Terminar
-        </Chip>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {wakeLockSupported() ? (
+            <button
+              type="button"
+              aria-label="Mantener pantalla encendida"
+              aria-pressed={keepAwake}
+              onClick={() => {
+                const next = !keepAwake;
+                setKeepAwake(next);
+                writeKeepAwakePref(next);
+                showToast({ message: next ? 'La pantalla se mantendrá encendida' : 'La pantalla se apagará normal' });
+              }}
+              className={`min-w-[44px] min-h-[44px] rounded-full inline-flex items-center justify-center cursor-pointer ${
+                keepAwake ? 'bg-[var(--warning)]/20 text-[var(--warning)]' : 'bg-[var(--surface-2)] text-[var(--text-muted)]'
+              }`}
+            >
+              <Sun className="w-5 h-5" aria-hidden="true" />
+            </button>
+          ) : null}
+          <Chip selected onClick={() => void handleFinishClick()}>
+            Terminar
+          </Chip>
+        </div>
       </header>
+
+      {flash ? (
+        <button
+          type="button"
+          role="alert"
+          className="fixed top-3 left-3 right-3 z-50 mx-auto max-w-md rounded-2xl bg-[var(--accent)] text-[var(--accent-fg)] px-4 py-3 text-sm font-bold shadow-2xl text-left cursor-pointer"
+          onClick={() => setFlash(null)}
+        >
+          {flash}
+        </button>
+      ) : null}
 
       {offlineMsg ? (
         <div role="status" className="rounded-2xl bg-[var(--warning)]/15 border border-[var(--warning)]/40 px-4 py-2.5 text-sm font-semibold text-[var(--warning)]">
@@ -372,212 +686,313 @@ export function WorkoutLoggerClient({
         </div>
       ) : null}
 
-      <div className="space-y-4">
-        {session.exercises.map((ex) => (
-          <section
-            key={ex.id}
-            className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 space-y-3"
+      {showNotifTip && !notificationsAllowed() ? (
+        <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] px-4 py-3 flex items-start gap-3">
+          <Bell className="w-5 h-5 text-[var(--accent)] shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="text-xs text-[var(--text-muted)] flex-1">
+            Activa las notificaciones para que te avise cuando acabe el descanso y ver tu ejercicio en la pantalla
+            bloqueada.{' '}
+            <Link href="/ajustes/notificaciones" className="font-bold text-[var(--accent)]">
+              Activar
+            </Link>
+          </div>
+          <button
+            type="button"
+            aria-label="Ocultar aviso"
+            onClick={() => {
+              setShowNotifTip(false);
+              window.localStorage.setItem('fitapp-notif-tip', '0');
+            }}
+            className="min-w-[44px] min-h-[44px] -m-2 inline-flex items-center justify-center text-[var(--text-muted)] cursor-pointer"
           >
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <h2 className="text-base font-bold font-heading truncate">{ex.name}</h2>
-                <p className="text-xs text-[var(--text-muted)] tabular-nums">
-                  {ex.plannedSets} × {ex.repsMin}-{ex.repsMax} · descanso {ex.restSeconds} s
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Quitar ejercicio de la sesión"
-                onClick={() => {
-                  const next = {
-                    ...session,
-                    exercises: session.exercises.filter((item) => item.id !== ex.id),
-                    updatedAt: Date.now(),
-                  };
-                  void persist(next);
-                  void enqueueOutboxOp({ op: 'delete_session_exercise', id: ex.id });
-                }}
-                className="min-w-[44px] min-h-[44px] rounded-full bg-[var(--surface-2)] text-[var(--text-muted)] inline-flex items-center justify-center cursor-pointer shrink-0"
-              >
-                <Trash2 className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
 
-            <div className="space-y-2">
-              {ex.sets.map((s) => {
-                const shownW = s.weightInput ?? s.ghostWeight;
-                const isGhostW = s.weightInput === null && s.ghostWeight !== null;
-                const shownR =
-                  ex.loadType === 'tiempo' ? (s.seconds ?? s.ghostSeconds) : (s.reps ?? s.ghostReps);
-                const isGhostR =
-                  ex.loadType === 'tiempo'
-                    ? s.seconds === null && s.ghostSeconds !== null
-                    : s.reps === null && s.ghostReps !== null;
+      {warmup.status === 'pending' || warmup.status === 'running' ? (
+        <section className="rounded-[20px] bg-[var(--warning)]/10 border border-[var(--warning)]/40 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-bold font-heading inline-flex items-center gap-2">
+              <Flame className="w-5 h-5 text-[var(--warning)]" aria-hidden="true" />
+              Calentamiento · ~{WARMUP_MINUTES} min
+            </h2>
+            {warmup.status === 'running' ? (
+              <span className="text-lg font-extrabold tabular-nums text-[var(--warning)]">{formatTimerMMSS(warmupLeft)}</span>
+            ) : null}
+          </div>
+          <ul className="text-xs text-[var(--text-muted)] space-y-1 list-disc pl-4">
+            {warmupTips(session.template, session.exercises[0]?.name ?? null).map((tip) => (
+              <li key={tip}>{tip}</li>
+            ))}
+          </ul>
+          <div className="flex flex-wrap gap-2">
+            {warmup.status === 'pending' ? (
+              <Chip variant="warning" selected showCheck={false} onClick={startWarmup}>
+                <Timer className="w-4 h-4 inline mr-1" aria-hidden="true" />
+                Iniciar {WARMUP_MINUTES} min
+              </Chip>
+            ) : (
+              <Chip variant="warning" selected onClick={() => endWarmup('done')}>
+                Terminé
+              </Chip>
+            )}
+            <Chip onClick={() => endWarmup('skipped')}>Ya calenté · saltar</Chip>
+          </div>
+        </section>
+      ) : null}
 
-                return (
-                  <div
-                    key={s.id}
-                    className={`rounded-2xl border p-2 flex items-center gap-1.5 ${
-                      s.completed
-                        ? 'bg-[var(--success)]/12 border-[var(--success)]/40'
-                        : 'bg-[var(--surface-2)] border-[var(--border)]'
-                    }`}
-                  >
+      <div className="space-y-4">
+        {session.exercises.map((ex) => {
+          let workNumber = 0;
+          const hasWarmups = ex.sets.some((s) => s.isWarmup);
+          return (
+            <section key={ex.id} className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-base font-bold font-heading">{ex.name}</h2>
+                  <p className="text-xs text-[var(--text-muted)] tabular-nums">
+                    {ex.plannedSets} × {ex.repsMin}-{ex.repsMax}
+                    {ex.loadType === 'tiempo' ? ' s' : ''} · descanso {ex.restSeconds} s
+                  </p>
+                  {ex.lastSummary ? (
+                    <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                      ↺ Última vez: <span className="font-semibold text-[var(--text)]">{ex.lastSummary}</span>
+                    </p>
+                  ) : null}
+                  {ex.suggestedWeight != null && ex.progressionHint && ex.progressionHint !== 'mantener' ? (
                     <button
                       type="button"
-                      aria-label={`Serie ${s.setIndex} calentamiento`}
-                      aria-pressed={s.isWarmup}
-                      onClick={() => updateSetField(ex.id, s.id, { isWarmup: !s.isWarmup })}
-                      className={`min-w-[36px] min-h-[44px] rounded-xl text-xs font-bold tabular-nums cursor-pointer ${
-                        s.isWarmup ? 'bg-[var(--warning)] text-[#0F1115]' : 'bg-[var(--surface)] text-[var(--text-muted)]'
+                      onClick={() => applySuggested(ex)}
+                      className="mt-1 min-h-[32px] text-xs font-bold text-[var(--accent)] cursor-pointer text-left"
+                    >
+                      ↗ Hoy puedes subir a {fmtNum(ex.suggestedWeight)} {session.viewerUnit} ({ex.progressionHint}) · Usar
+                    </button>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  aria-label={`Opciones de ${ex.name}`}
+                  onClick={() => setExMenuId(ex.id)}
+                  className="min-w-[44px] min-h-[44px] rounded-full bg-[var(--surface-2)] text-[var(--text-muted)] inline-flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <MoreVertical className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {ex.sets.map((s) => {
+                  const label = s.isWarmup ? 'W' : String(++workNumber);
+                  const isTime = ex.loadType === 'tiempo';
+                  const wDraft = drafts[`${s.id}:w`];
+                  const rDraft = drafts[`${s.id}:r`];
+                  const wValue = wDraft ?? (s.weightInput !== null ? fmtNum(s.weightInput) : '');
+                  const rRaw = isTime ? s.seconds : s.reps;
+                  const rValue = rDraft ?? (rRaw !== null ? String(rRaw) : '');
+                  const wGhost = s.ghostWeight !== null ? fmtNum(s.ghostWeight) : '0';
+                  const rGhost = String((isTime ? s.ghostSeconds : s.ghostReps) ?? 0);
+                  return (
+                    <div
+                      key={s.id}
+                      className={`rounded-2xl border p-2 flex items-center gap-1.5 ${
+                        s.completed
+                          ? 'bg-[var(--success)]/12 border-[var(--success)]/40'
+                          : s.isWarmup
+                            ? 'bg-[var(--warning)]/10 border-[var(--warning)]/30'
+                            : 'bg-[var(--surface-2)] border-[var(--border)]'
                       }`}
                     >
-                      {s.isWarmup ? 'W' : s.setIndex}
-                    </button>
+                      <button
+                        type="button"
+                        aria-label={s.isWarmup ? 'Opciones de la serie de calentamiento' : `Opciones de la serie ${label}`}
+                        onClick={() => setSetMenu({ exId: ex.id, setId: s.id })}
+                        className={`min-w-[36px] min-h-[44px] rounded-xl text-xs font-bold tabular-nums cursor-pointer ${
+                          s.isWarmup ? 'bg-[var(--warning)] text-[#0F1115]' : 'bg-[var(--surface)] text-[var(--text-muted)]'
+                        }`}
+                      >
+                        {label}
+                      </button>
 
-                    {ex.loadType !== 'tiempo' ? (
-                      <div className="flex-1 min-w-0 flex items-center justify-center gap-1 bg-[var(--surface)] rounded-xl px-1 py-0.5">
+                      {!isTime ? (
+                        <div className="flex-1 min-w-0 flex items-center justify-center gap-0.5 bg-[var(--surface)] rounded-xl px-1 py-0.5">
+                          <button
+                            type="button"
+                            aria-label="Bajar peso"
+                            onClick={() => stepValue(ex, s, 'weight', -1)}
+                            className="min-w-[28px] min-h-[40px] rounded-lg text-sm font-bold text-[var(--text-muted)] cursor-pointer"
+                          >
+                            −
+                          </button>
+                          <input
+                            aria-label={`Peso serie ${label} (${session.viewerUnit})`}
+                            inputMode="decimal"
+                            value={wValue}
+                            placeholder={wGhost}
+                            onChange={(e) => onTypeNumber(ex, s, 'w', e.target.value)}
+                            onBlur={() => clearDraft(s.id, 'w')}
+                            onFocus={(e) => e.target.select()}
+                            className="w-full min-w-0 max-w-[56px] min-h-[40px] bg-transparent text-center text-sm font-bold tabular-nums text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none"
+                          />
+                          <span className="text-[10px] text-[var(--text-muted)]">{session.viewerUnit}</span>
+                          <button
+                            type="button"
+                            aria-label="Subir peso"
+                            onClick={() => stepValue(ex, s, 'weight', 1)}
+                            className="min-w-[28px] min-h-[40px] rounded-lg text-sm font-bold text-[var(--text-muted)] cursor-pointer"
+                          >
+                            +
+                          </button>
+                        </div>
+                      ) : null}
+
+                      <div className="flex-1 min-w-0 flex items-center justify-center gap-0.5 bg-[var(--surface)] rounded-xl px-1 py-0.5">
                         <button
                           type="button"
-                          aria-label="Bajar peso"
-                          onClick={() => stepValue(ex, s, 'weight', -1)}
-                          className="min-w-[30px] min-h-[40px] rounded-lg text-sm font-bold text-[var(--text-muted)] cursor-pointer"
+                          aria-label={isTime ? 'Bajar segundos' : 'Bajar repeticiones'}
+                          onClick={() => stepValue(ex, s, 'reps', -1)}
+                          className="min-w-[28px] min-h-[40px] rounded-lg text-sm font-bold text-[var(--text-muted)] cursor-pointer"
                         >
                           −
                         </button>
-                        <span
-                          className={`text-sm font-bold tabular-nums truncate ${
-                            isGhostW ? 'text-[var(--ghost)]' : 'text-[var(--text)]'
-                          }`}
-                        >
-                          {shownW !== null ? `${shownW}` : '0'}
-                          <span className="text-[10px] ml-0.5">{session.viewerUnit}</span>
-                        </span>
+                        <input
+                          aria-label={isTime ? `Segundos serie ${label}` : `Repeticiones serie ${label}`}
+                          inputMode="numeric"
+                          value={rValue}
+                          placeholder={rGhost}
+                          onChange={(e) => onTypeNumber(ex, s, 'r', e.target.value)}
+                          onBlur={() => clearDraft(s.id, 'r')}
+                          onFocus={(e) => e.target.select()}
+                          className="w-full min-w-0 max-w-[44px] min-h-[40px] bg-transparent text-center text-sm font-bold tabular-nums text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none"
+                        />
+                        <span className="text-[10px] text-[var(--text-muted)]">{isTime ? 's' : 'r'}</span>
                         <button
                           type="button"
-                          aria-label="Subir peso"
-                          onClick={() => stepValue(ex, s, 'weight', 1)}
-                          className="min-w-[30px] min-h-[40px] rounded-lg text-sm font-bold text-[var(--text-muted)] cursor-pointer"
+                          aria-label={isTime ? 'Subir segundos' : 'Subir repeticiones'}
+                          onClick={() => stepValue(ex, s, 'reps', 1)}
+                          className="min-w-[28px] min-h-[40px] rounded-lg text-sm font-bold text-[var(--text-muted)] cursor-pointer"
                         >
                           +
                         </button>
                       </div>
-                    ) : null}
 
-                    <div className="flex-1 min-w-0 flex items-center justify-center gap-1 bg-[var(--surface)] rounded-xl px-1 py-0.5">
                       <button
                         type="button"
-                        aria-label={ex.loadType === 'tiempo' ? 'Bajar segundos' : 'Bajar repeticiones'}
-                        onClick={() => stepValue(ex, s, 'reps', -1)}
-                        className="min-w-[30px] min-h-[40px] rounded-lg text-sm font-bold text-[var(--text-muted)] cursor-pointer"
-                      >
-                        −
-                      </button>
-                      <span
-                        className={`text-sm font-bold tabular-nums truncate ${
-                          isGhostR ? 'text-[var(--ghost)]' : 'text-[var(--text)]'
+                        data-testid={`complete-set-${ex.position}-${s.setIndex}`}
+                        aria-label={`Completar serie ${label} de ${ex.name}`}
+                        aria-pressed={s.completed}
+                        onClick={() => toggleCompleteSet(ex, s)}
+                        className={`min-w-[48px] min-h-[48px] w-[48px] h-[48px] rounded-xl inline-flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer ${
+                          s.completed ? 'bg-[var(--success)] text-[#0F1115]' : 'bg-[var(--accent)] text-[var(--accent-fg)]'
                         }`}
                       >
-                        {shownR ?? 0}
-                        <span className="text-[10px] ml-0.5">{ex.loadType === 'tiempo' ? 's' : 'r'}</span>
-                      </span>
-                      <button
-                        type="button"
-                        aria-label={ex.loadType === 'tiempo' ? 'Subir segundos' : 'Subir repeticiones'}
-                        onClick={() => stepValue(ex, s, 'reps', 1)}
-                        className="min-w-[30px] min-h-[40px] rounded-lg text-sm font-bold text-[var(--text-muted)] cursor-pointer"
-                      >
-                        +
+                        <Check className="w-5 h-5" strokeWidth={3} aria-hidden="true" />
                       </button>
                     </div>
+                  );
+                })}
+              </div>
 
-                    <button
-                      type="button"
-                      data-testid={`complete-set-${ex.position}-${s.setIndex}`}
-                      aria-label={`Completar serie ${s.setIndex} de ${ex.name}`}
-                      aria-pressed={s.completed}
-                      onClick={() => toggleCompleteSet(ex, s)}
-                      className={`min-w-[48px] min-h-[48px] w-[48px] h-[48px] rounded-xl inline-flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer ${
-                        s.completed
-                          ? 'bg-[var(--success)] text-[#0F1115]'
-                          : 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                      }`}
-                    >
-                      <Check className="w-5 h-5" strokeWidth={3} aria-hidden="true" />
-                    </button>
-                  </div>
-                );
-              })}
+              <div className="flex flex-wrap gap-2">
+                <Chip onClick={() => addSet(ex)} showCheck={false}>
+                  <Copy className="w-4 h-4 inline mr-1" aria-hidden="true" />
+                  Duplicar serie
+                </Chip>
+                {ex.loadType === 'ext' && !hasWarmups && !ex.sets.some(setDone) ? (
+                  <Chip onClick={() => addWarmupSets(ex)} showCheck={false}>
+                    <Flame className="w-4 h-4 inline mr-1" aria-hidden="true" />
+                    Series de calentamiento
+                  </Chip>
+                ) : null}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+      {cardioEntries.length > 0 || pendingPlannedCardio.length > 0 ? (
+        <section className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 space-y-2.5">
+          <h2 className="text-base font-bold font-heading">Cardio</h2>
+          {cardioEntries.map((c) => (
+            <div key={c.id} className="rounded-2xl bg-[var(--success)]/12 border border-[var(--success)]/40 px-3 py-2 flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold">
+                {CARDIO_LABEL[c.cardioType] ?? c.cardioType} · {c.minutes} min · {c.intensity}
+              </span>
+              <button
+                type="button"
+                aria-label="Quitar cardio"
+                onClick={() => deleteCardio(c)}
+                className="min-w-[44px] min-h-[44px] rounded-full bg-[var(--surface)] text-[var(--text-muted)] inline-flex items-center justify-center cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" aria-hidden="true" />
+              </button>
             </div>
-
-            <div className="flex gap-2">
-              <Chip onClick={() => duplicateLastSet(ex)} showCheck={false}>
-                <Copy className="w-4 h-4 inline mr-1" aria-hidden="true" />
-                Duplicar serie
+          ))}
+          {pendingPlannedCardio.map((pc) => (
+            <div key={pc.id} className="rounded-2xl bg-[var(--surface-2)] border border-dashed border-[var(--border)] px-3 py-2 flex items-center justify-between gap-2">
+              <span className="text-sm">
+                Plan: {CARDIO_LABEL[pc.cardio_type] ?? pc.cardio_type} · {pc.minutes} min · {pc.intensity}
+              </span>
+              <Chip selected onClick={() => addCardio({ cardioType: pc.cardio_type, minutes: pc.minutes, intensity: pc.intensity })}>
+                Hecho
               </Chip>
             </div>
-          </section>
-        ))}
+          ))}
+        </section>
+      ) : null}
+
+      <div className="grid grid-cols-2 gap-2.5">
+        <BigButton
+          variant="secondary"
+          onClick={() => {
+            setSearch('');
+            setExSheet({ mode: 'add' });
+          }}
+        >
+          <Plus className="w-5 h-5" aria-hidden="true" />
+          <span>Ejercicio</span>
+        </BigButton>
+        <BigButton variant="secondary" onClick={() => setCardioOpen(true)}>
+          <Timer className="w-5 h-5" aria-hidden="true" />
+          <span>Cardio</span>
+        </BigButton>
       </div>
 
-      <BigButton variant="secondary" onClick={() => { setSearch(''); setAddExOpen(true); }}>
-        <Plus className="w-5 h-5" aria-hidden="true" />
-        <span>Agregar ejercicio</span>
-      </BigButton>
-
-      {/* Rest timer bar */}
+      {/* Barra de descanso */}
       {restTimer && restSecondsLeft > 0 ? (
         <div
           role="region"
           aria-label="Cronómetro de descanso"
-          className="fixed bottom-3 left-3 right-3 z-40 mx-auto max-w-md rounded-2xl bg-[var(--surface-2)] border border-[var(--accent)] px-4 py-2.5 flex items-center justify-between gap-2 shadow-2xl"
+          className="fixed bottom-3 left-3 right-3 z-40 mx-auto max-w-md rounded-2xl bg-[var(--surface-2)] border border-[var(--accent)] px-4 py-2.5 shadow-2xl space-y-1"
           style={{ marginBottom: 'env(safe-area-inset-bottom)' }}
         >
-          <div className="flex items-center gap-2">
-            <Pause className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
-            <span className="text-sm font-bold tabular-nums" data-testid="rest-timer-display">
-              {formatTimerMMSS(restSecondsLeft)}
-            </span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Pause className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+              <span className="text-xl font-extrabold tabular-nums" data-testid="rest-timer-display">
+                {formatTimerMMSS(restSecondsLeft)}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Chip showCheck={false} onClick={() => setTimer(adjustRestTimer(restTimer, -15))} className="px-2.5">
+                −15
+              </Chip>
+              <Chip showCheck={false} onClick={() => setTimer(adjustRestTimer(restTimer, 15))} className="px-2.5">
+                +15
+              </Chip>
+              <Chip showCheck={false} onClick={() => setTimer(null)} className="px-2.5">
+                Saltar
+              </Chip>
+            </div>
           </div>
-          <div className="flex items-center gap-1.5">
-            <Chip
-              showCheck={false}
-              onClick={() => {
-                const next = adjustRestTimer(-15);
-                setRestTimer(next);
-                setRestSecondsLeft(getRemainingRestSeconds(next));
-              }}
-              className="px-2.5"
-            >
-              −15
-            </Chip>
-            <Chip
-              showCheck={false}
-              onClick={() => {
-                const next = adjustRestTimer(15);
-                setRestTimer(next);
-                setRestSecondsLeft(getRemainingRestSeconds(next));
-              }}
-              className="px-2.5"
-            >
-              +15
-            </Chip>
-            <Chip
-              showCheck={false}
-              onClick={() => {
-                clearRestTimer();
-                setRestTimer(null);
-                setRestSecondsLeft(0);
-              }}
-              className="px-2.5"
-            >
-              Saltar
-            </Chip>
-          </div>
+          <p className="text-[11px] text-[var(--text-muted)] truncate">Siguiente: {describeSet(nextInfo)}</p>
         </div>
       ) : null}
 
-      <BottomSheet open={addExOpen} onClose={() => setAddExOpen(false)} title="Agregar ejercicio">
+      {/* Agregar / cambiar ejercicio */}
+      <BottomSheet
+        open={exSheet !== null}
+        onClose={() => setExSheet(null)}
+        title={exSheet?.mode === 'swap' ? `Cambiar ${sheetTarget?.name ?? 'ejercicio'}` : 'Agregar ejercicio'}
+      >
         <div className="space-y-3">
           <input
             type="text"
@@ -587,18 +1002,128 @@ export function WorkoutLoggerClient({
             className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 text-sm"
           />
           <div className="space-y-2 max-h-80 overflow-y-auto">
-            {filteredCatalog.map((ex) => (
+            {filteredCatalog.map((exRow) => (
               <button
-                key={ex.id}
+                key={exRow.id}
                 type="button"
-                onClick={() => addExerciseToSession(ex)}
+                onClick={() => (sheetTarget ? swapExercise(sheetTarget, exRow) : addExerciseToSession(exRow))}
                 className="min-h-[48px] w-full rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 py-2 text-left cursor-pointer"
               >
-                <p className="text-sm font-bold">{ex.name}</p>
-                <p className="text-xs text-[var(--text-muted)]">{ex.primary_muscle}</p>
+                <p className="text-sm font-bold">{exRow.name}</p>
+                <p className="text-xs text-[var(--text-muted)]">
+                  {targetMuscle && exRow.primary_muscle === targetMuscle ? '⭐ mismo músculo · ' : ''}
+                  {exRow.primary_muscle}
+                </p>
               </button>
             ))}
           </div>
+        </div>
+      </BottomSheet>
+
+      {/* Opciones del ejercicio */}
+      <BottomSheet open={menuEx !== null} onClose={() => setExMenuId(null)} title={menuEx?.name ?? 'Ejercicio'}>
+        {menuEx ? (
+          <div className="space-y-2.5">
+            <BigButton
+              variant="secondary"
+              disabled={menuEx.sets.some(setDone)}
+              onClick={() => {
+                setExMenuId(null);
+                setSearch('');
+                setExSheet({ mode: 'swap', exId: menuEx.id });
+              }}
+            >
+              Cambiar por otro ejercicio
+            </BigButton>
+            <BigButton variant="secondary" onClick={() => void dislikeExercise(menuEx)}>
+              <ThumbsDown className="w-5 h-5" aria-hidden="true" />
+              <span>No me gusta (no volver a programarlo)</span>
+            </BigButton>
+            <BigButton variant="danger" onClick={() => removeExercise(menuEx)}>
+              <Trash2 className="w-5 h-5" aria-hidden="true" />
+              <span>Quitar de esta sesión</span>
+            </BigButton>
+          </div>
+        ) : null}
+      </BottomSheet>
+
+      {/* Opciones de la serie */}
+      <BottomSheet
+        open={menuSet !== null}
+        onClose={() => setSetMenu(null)}
+        title={menuSet?.isWarmup ? 'Serie de calentamiento (W)' : `Serie ${menuSetNumber ?? ''}`}
+      >
+        {menuSet && menuSetEx ? (
+          <div className="space-y-3">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={menuSet.isWarmup}
+              onClick={() => toggleWarmup(menuSetEx, menuSet)}
+              className="w-full min-h-[56px] rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 py-2 flex items-center justify-between gap-3 text-left cursor-pointer"
+            >
+              <span>
+                <span className="block text-sm font-bold">Es de calentamiento (W)</span>
+                <span className="block text-xs text-[var(--text-muted)]">
+                  Serie ligera de aproximación: no cuenta para volumen, récords ni para calcular tu progreso.
+                </span>
+              </span>
+              <span className={`w-12 h-7 rounded-full p-1 shrink-0 transition-colors ${menuSet.isWarmup ? 'bg-[var(--warning)]' : 'bg-[var(--border)]'}`}>
+                <span className={`block w-5 h-5 rounded-full bg-white transition-transform ${menuSet.isWarmup ? 'translate-x-5' : ''}`} />
+              </span>
+            </button>
+            <BigButton
+              variant="secondary"
+              onClick={() => {
+                duplicateSet(menuSetEx, menuSet);
+                setSetMenu(null);
+              }}
+            >
+              <Copy className="w-5 h-5" aria-hidden="true" />
+              <span>Duplicar serie</span>
+            </BigButton>
+            <BigButton
+              variant="danger"
+              onClick={() => {
+                deleteSet(menuSetEx, menuSet);
+                setSetMenu(null);
+              }}
+            >
+              <Trash2 className="w-5 h-5" aria-hidden="true" />
+              <span>Eliminar serie</span>
+            </BigButton>
+          </div>
+        ) : null}
+      </BottomSheet>
+
+      {/* Agregar cardio */}
+      <BottomSheet open={cardioOpen} onClose={() => setCardioOpen(false)} title="Agregar cardio">
+        <div className="space-y-4">
+          <ChipGroup role="radiogroup" label="Tipo de cardio">
+            {CARDIO_OPTIONS.map(([val, lbl]) => (
+              <Chip key={val} radio selected={cardioType === val} onClick={() => setCardioType(val)}>
+                {lbl}
+              </Chip>
+            ))}
+          </ChipGroup>
+          <ChipGroup role="radiogroup" label="Minutos">
+            {[5, 10, 15, 20, 30].map((m) => (
+              <Chip key={m} radio selected={cardioMin === m} onClick={() => setCardioMin(m)}>
+                {m} min
+              </Chip>
+            ))}
+          </ChipGroup>
+          <Stepper value={cardioMin} min={1} max={180} step={1} suffix="min" label="Minutos de cardio" onChange={setCardioMin} />
+          <ChipGroup role="radiogroup" label="Intensidad">
+            {(['suave', 'moderada', 'intensa'] as const).map((i) => (
+              <Chip key={i} radio selected={cardioIntensity === i} onClick={() => setCardioIntensity(i)}>
+                {i}
+              </Chip>
+            ))}
+          </ChipGroup>
+          <BigButton onClick={() => addCardio({ cardioType, minutes: cardioMin, intensity: cardioIntensity })}>
+            Agregar al entreno
+          </BigButton>
         </div>
       </BottomSheet>
     </main>

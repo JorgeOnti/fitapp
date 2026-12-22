@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowUp, Plus, Star, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowUp, Plus, Star, ThumbsDown, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -21,6 +21,7 @@ import {
   toggleFavorite,
   updatePlanExercise,
 } from '@/server/actions/plan';
+import { setExercisePreference } from '@/server/actions/preferences';
 import type { PlanDayView } from '@/server/queries/plan';
 import type { Database, Tables } from '@/types/database';
 
@@ -55,9 +56,39 @@ export function DayEditorClient({
   const [cardioMin, setCardioMin] = useState(20);
   const [cardioIntensity, setCardioIntensity] = useState<CardioIntensity>('moderada');
 
-  const filteredCatalog = catalog.filter((ex) =>
-    ex.name.toLowerCase().includes(search.trim().toLowerCase())
-  );
+  const [dislikedIds, setDislikedIds] = useState<string[]>([]);
+  const swapTarget = swapTargetId ? exercises.find((e) => e.id === swapTargetId) ?? null : null;
+  const swapMuscle = swapTarget?.exercise?.primary_muscle ?? null;
+  const filteredCatalog = catalog
+    .filter(
+      (ex) =>
+        ex.name.toLowerCase().includes(search.trim().toLowerCase()) &&
+        !dislikedIds.includes(ex.id) &&
+        ex.id !== swapTarget?.exercise_id
+    )
+    // Al cambiar, primero los del mismo grupo muscular.
+    .sort((a, b) =>
+      swapMuscle ? Number(b.primary_muscle === swapMuscle) - Number(a.primary_muscle === swapMuscle) : 0
+    );
+
+  async function handleDislike(pe: PlanDayView['exercises'][number]) {
+    setDislikedIds((prev) => [...prev, pe.exercise_id]);
+    setFavorites((prev) => prev.filter((id) => id !== pe.exercise_id));
+    const res = await setExercisePreference({ exerciseId: pe.exercise_id, preference: 'dislike' });
+    if (!res.ok) {
+      showToast({ message: res.error.message });
+      return;
+    }
+    showToast({
+      message: 'No lo volveremos a programar. Elige con qué cambiarlo 👇',
+      onUndo: async () => {
+        setDislikedIds((prev) => prev.filter((id) => id !== pe.exercise_id));
+        await setExercisePreference({ exerciseId: pe.exercise_id, preference: 'none' });
+      },
+    });
+    setSearch('');
+    setSwapTargetId(pe.id);
+  }
 
   async function handleRemove(pe: PlanDayView['exercises'][number]) {
     setExercises((prev) => prev.filter((item) => item.id !== pe.id));
@@ -187,6 +218,14 @@ export function DayEditorClient({
               </button>
               <button
                 type="button"
+                aria-label="No me gusta este ejercicio"
+                onClick={() => void handleDislike(pe)}
+                className="min-w-[44px] min-h-[44px] rounded-full bg-[var(--surface-2)] inline-flex items-center justify-center cursor-pointer text-[var(--text-muted)]"
+              >
+                <ThumbsDown className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
                 aria-label="Cambiar ejercicio"
                 onClick={() => {
                   setSearch('');
@@ -293,6 +332,7 @@ export function DayEditorClient({
               >
                 <p className="text-sm font-bold">{ex.name}</p>
                 <p className="text-xs text-[var(--text-muted)]">
+                  {swapMuscle && ex.primary_muscle === swapMuscle ? '⭐ mismo músculo · ' : ''}
                   {ex.primary_muscle} · {ex.min_equipment}
                 </p>
               </button>

@@ -38,7 +38,17 @@ export type SyncOp =
       completedAt: string;
     }
   | { op: 'delete_set'; id: string }
-  | { op: 'delete_session_exercise'; id: string };
+  | { op: 'delete_session_exercise'; id: string }
+  | {
+      op: 'log_cardio';
+      id: string;
+      sessionId: string | null;
+      date: string;
+      cardioType: 'caminata' | 'trote' | 'bici' | 'eliptica' | 'remo' | 'cuerda' | 'hiit';
+      minutes: number;
+      intensity: 'suave' | 'moderada' | 'intensa';
+    }
+  | { op: 'delete_cardio'; id: string };
 
 interface StoredOutboxEntry {
   key: string;

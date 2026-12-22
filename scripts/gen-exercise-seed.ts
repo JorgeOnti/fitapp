@@ -24,7 +24,8 @@ function sqlMuscleArray(values: readonly string[]): string {
 function buildSql(): string {
   const lines: string[] = [
     '-- =========================================================',
-    '-- 0006_library_seed.sql (GENERADO por scripts/gen-exercise-seed.ts)',
+    '-- 0008_library_seed_v2.sql (GENERADO por scripts/gen-exercise-seed.ts)',
+    '-- Reemplaza a 0006 (que queda congelado tal como se aplicó). Es idempotente (upsert).',
     '-- NO EDITAR A MANO. Editar src/domain/library.ts o sports.ts y regenerar.',
     '-- =========================================================',
     '',
@@ -81,7 +82,7 @@ function buildSql(): string {
   return lines.join('\n');
 }
 
-const outPath = path.resolve(process.cwd(), 'supabase/migrations/0006_library_seed.sql');
+const outPath = path.resolve(process.cwd(), 'supabase/migrations/0008_library_seed_v2.sql');
 const expected = buildSql();
 const isCheck = process.argv.includes('--check');
 
@@ -92,7 +93,7 @@ if (isCheck) {
   }
   const actual = fs.readFileSync(outPath, 'utf8').replace(/\r\n/g, '\n');
   if (actual !== expected) {
-    console.error('0006_library_seed.sql is out of sync with src/domain/library.ts / sports.ts');
+    console.error('0008_library_seed_v2.sql is out of sync with src/domain/library.ts / sports.ts');
     process.exit(1);
   }
   console.log('Seed SQL is in sync.');

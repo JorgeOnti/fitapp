@@ -6,15 +6,17 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { ToastProvider, useToast } from '@/components/ui/Toast';
+import { LiveWorkoutBanner, type ActiveSessionInfo } from '@/components/workout/LiveWorkoutBanner';
 import { undoWildcard, useWildcard as applyWildcardAction } from '@/server/actions/daily-social';
 import { startSession } from '@/server/actions/workout';
 
 interface AppShellProps {
   today: string;
+  activeSession?: ActiveSessionInfo | null;
   children: ReactNode;
 }
 
-function AppShellInner({ today, children }: AppShellProps) {
+function AppShellInner({ today, activeSession = null, children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const { showToast } = useToast();
@@ -26,6 +28,10 @@ function AppShellInner({ today, children }: AppShellProps) {
 
   async function handleFreeWorkout() {
     setQuickOpen(false);
+    if (activeSession) {
+      router.push(`/entreno/${activeSession.id}`);
+      return;
+    }
     const res = await startSession({ planDayId: null, light: false });
     if (res.ok) {
       router.push(`/entreno/${res.data.sessionId}`);
@@ -63,6 +69,7 @@ function AppShellInner({ today, children }: AppShellProps) {
   return (
     <div className="min-h-dvh mx-auto max-w-md flex flex-col bg-[var(--bg)] text-[var(--text)]">
       <div className={`flex-1 px-4 pt-3 ${hideNav ? 'pb-8' : 'pb-24'}`} style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}>
+        <LiveWorkoutBanner activeSession={activeSession} pathname={pathname} />
         {children}
       </div>
 
@@ -127,7 +134,7 @@ function AppShellInner({ today, children }: AppShellProps) {
             className="min-h-[56px] w-full rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 flex items-center gap-3 text-left font-semibold cursor-pointer active:scale-[0.99]"
           >
             <Dumbbell className="w-5 h-5 text-[var(--accent)]" aria-hidden="true" />
-            <span>Entreno libre</span>
+            <span>{activeSession ? 'Volver a mi entreno en curso' : 'Entreno libre'}</span>
           </button>
           <Link
             href="/registrar/deporte"
@@ -138,12 +145,12 @@ function AppShellInner({ today, children }: AppShellProps) {
             <span>Deporte o clase</span>
           </Link>
           <Link
-            href="/registrar/cardio"
+            href={activeSession ? `/entreno/${activeSession.id}` : '/registrar/cardio'}
             onClick={() => setQuickOpen(false)}
             className="min-h-[56px] w-full rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 flex items-center gap-3 font-semibold"
           >
             <Timer className="w-5 h-5 text-[var(--partner-accent)]" aria-hidden="true" />
-            <span>Cardio</span>
+            <span>{activeSession ? 'Cardio (se agrega a tu entreno)' : 'Cardio'}</span>
           </Link>
           <Link
             href="/registrar/peso"

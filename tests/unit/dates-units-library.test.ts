@@ -8,7 +8,7 @@ import {
   weekStartOf,
 } from '@/domain/dates';
 import { cmToIn, formatWeight, inToCm, toKg } from '@/domain/units';
-import { CURATED_ORDER, EQUIPMENT_RANK, EXERCISE_LIBRARY } from '@/domain/library';
+import { CURATED_ORDER, EQUIPMENT_RANK, EXERCISE_LIBRARY, exerciseTargets } from '@/domain/library';
 import type { EquipmentLevel, MovementPattern } from '@/domain/types';
 
 describe('UT-DATE-* dates, ISO weeks & quiet hours', () => {
@@ -76,11 +76,11 @@ describe('UT-UNIT-* unit conversions & rounding', () => {
 });
 
 describe('UT-LIB-* curated exercise library', () => {
-  it('UT-LIB-01: has exactly 35 numbered exercises with unique slugs and tips', () => {
-    expect(EXERCISE_LIBRARY).toHaveLength(35);
+  it('UT-LIB-01: has exactly 69 numbered exercises with unique slugs and tips', () => {
+    expect(EXERCISE_LIBRARY).toHaveLength(69);
     const numbers = EXERCISE_LIBRARY.map((e) => e.libraryNumber).sort((a, b) => (a ?? 0) - (b ?? 0));
-    expect(numbers).toEqual(Array.from({ length: 35 }, (_, i) => i + 1));
-    expect(new Set(EXERCISE_LIBRARY.map((e) => e.id)).size).toBe(35);
+    expect(numbers).toEqual(Array.from({ length: 69 }, (_, i) => i + 1));
+    expect(new Set(EXERCISE_LIBRARY.map((e) => e.id)).size).toBe(69);
     for (const ex of EXERCISE_LIBRARY) {
       expect(ex.techniqueTips.length).toBeGreaterThanOrEqual(2);
       expect(ex.techniqueTips.length).toBeLessThanOrEqual(3);
@@ -103,6 +103,20 @@ describe('UT-LIB-* curated exercise library', () => {
     }
     expect(CURATED_ORDER.tiron_v.casa).toEqual([]);
     expect(CURATED_ORDER.biceps.casa).toEqual([]);
-    expect(CURATED_ORDER.triceps.casa).toEqual([]);
+    expect(CURATED_ORDER.triceps.casa).toEqual([52]);
+  });
+
+  it('UT-LIB-03: every exercise has fine-grained targets and leg exercises split glute vs hamstring', () => {
+    for (const ex of EXERCISE_LIBRARY) {
+      expect(exerciseTargets(ex).length).toBeGreaterThan(0);
+    }
+    const byId = (id: string) => EXERCISE_LIBRARY.find((e) => e.id === id)!;
+    expect(exerciseTargets(byId('hip-thrust'))[0]).toBe('gluteos');
+    expect(exerciseTargets(byId('curl-femoral-maquina'))[0]).toBe('femorales');
+    expect(exerciseTargets(byId('extension-cuadriceps'))).toEqual(['cuadriceps']);
+    expect(exerciseTargets({ primaryMuscle: 'gluteos_femorales', secondaryMuscles: [], pattern: 'cadera' })).toEqual([
+      'gluteos',
+      'femorales',
+    ]);
   });
 });

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { toKg } from '@/domain/units';
 import { requireUser } from '@/server/auth';
 import { getDefaultServerContext, type ServerContext } from '@/server/context';
+import { deleteLogService, logCardioService } from '@/server/services/logs';
 import { recomputeCompletedSession } from '@/server/services/workout';
 import type { ErrorCode } from '@/server/types';
 
@@ -47,6 +48,19 @@ const syncOpSchema = z.discriminatedUnion('op', [
   }),
   z.object({
     op: z.literal('delete_session_exercise'),
+    id: z.string().uuid(),
+  }),
+  z.object({
+    op: z.literal('log_cardio'),
+    id: z.string().uuid(),
+    sessionId: z.string().uuid().nullable(),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    cardioType: z.enum(['caminata', 'trote', 'bici', 'eliptica', 'remo', 'cuerda', 'hiit']),
+    minutes: z.number().int().min(1).max(300),
+    intensity: z.enum(['suave', 'moderada', 'intensa']),
+  }),
+  z.object({
+    op: z.literal('delete_cardio'),
     id: z.string().uuid(),
   }),
 ]);
@@ -161,6 +175,31 @@ export async function processSyncBatch(
             .delete()
             .eq('id', op.id)
             .eq('user_id', auth.data.userId);
+        }
+        results.push({ index: i, ok: true });
+      } else if (op.op === 'log_cardio') {
+        const res = await logCardioService(ctx, {
+          id: op.id,
+          sessionId: op.sessionId,
+          date: op.date,
+          cardioType: op.cardioType,
+          minutes: op.minutes,
+          intensity: op.intensity,
+          distanceKm: null,
+          note: null,
+        });
+        if (res.ok && op.sessionId) touchedSessionIds.add(op.sessionId);
+        results.push(res.ok ? { index: i, ok: true } : { index: i, ok: false, error: res.error.code });
+      } else if (op.op === 'delete_cardio') {
+        const { data: existing } = await ctx.supabase
+          .from('cardio_logs')
+          .select('session_id')
+          .eq('id', op.id)
+          .eq('user_id', auth.data.userId)
+          .maybeSingle();
+        if (existing) {
+          if (existing.session_id) touchedSessionIds.add(existing.session_id);
+          await deleteLogService(ctx, { kind: 'cardio', id: op.id });
         }
         results.push({ index: i, ok: true });
       }

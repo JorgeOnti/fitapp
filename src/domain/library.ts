@@ -1,4 +1,4 @@
-import type { EquipmentLevel, Exercise, MovementPattern } from './types';
+import type { EquipmentLevel, Exercise, MovementPattern, MuscleGroup, MuscleTarget } from './types';
 
 export const EQUIPMENT_RANK: Record<EquipmentLevel, number> = {
   casa: 0,
@@ -6,7 +6,7 @@ export const EQUIPMENT_RANK: Record<EquipmentLevel, number> = {
   gym: 2,
 };
 
-export const EXERCISE_LIBRARY: readonly Exercise[] = [
+const BASE_LIBRARY: readonly Exercise[] = [
   {
     id: 'sentadilla-barra',
     ownerId: null,
@@ -534,61 +534,252 @@ export const EXERCISE_LIBRARY: readonly Exercise[] = [
   },
 ];
 
+type ExpansionRow = [
+  id: string,
+  libraryNumber: number,
+  name: string,
+  pattern: MovementPattern,
+  primaryMuscle: MuscleGroup,
+  secondaryMuscles: MuscleGroup[],
+  minEquipment: EquipmentLevel,
+  loadType: Exercise['loadType'],
+  stress: Exercise['stress'],
+  incrementKg: number | null,
+  incrementLb: number | null,
+  targets: MuscleTarget[],
+  techniqueTips: string[],
+];
+
+// Ampliación v2: más opciones por grupo muscular (sobre todo glúteo, femoral y cuádriceps)
+// para que las preferencias y los días por grupo muscular tengan de dónde escoger.
+const EXPANSION_ROWS: readonly ExpansionRow[] = [
+  ['abduccion-maquina', 36, 'Abducción de cadera en máquina', 'cadera', 'gluteos_femorales', [], 'gym', 'ext', {}, 2.5, 5, ['gluteos'],
+    ['Inclínate un poco al frente para cargar más el glúteo.', 'Abre controlando, sin rebotar.', 'Pausa 1 s afuera apretando glúteos.']],
+  ['patada-gluteo-polea', 37, 'Patada de glúteo en polea', 'cadera', 'gluteos_femorales', [], 'gym', 'ext', {}, 2.5, 5, ['gluteos'],
+    ['Tobillera en la polea baja y torso ligeramente inclinado.', 'Lleva la pierna atrás sin arquear la espalda baja.', 'Aprieta el glúteo 1 s arriba.']],
+  ['abduccion-liga', 38, 'Abducción con liga (sentada o de pie)', 'cadera', 'gluteos_femorales', [], 'mancuernas_ligas', 'liga', {}, null, null, ['gluteos'],
+    ['Liga arriba de las rodillas.', 'Abre las rodillas manteniendo tensión todo el tiempo.', 'Repeticiones lentas y controladas.']],
+  ['puente-gluteo-una-pierna', 39, 'Puente de glúteo a una pierna', 'cadera', 'gluteos_femorales', [], 'casa', 'corp', {}, null, null, ['gluteos', 'femorales'],
+    ['Una pierna flexionada y la otra estirada.', 'Empuja con el talón y sube la cadera nivelada.', 'Pausa 1 s arriba.']],
+  ['patada-gluteo-cuadrupedia', 40, 'Patada de glúteo en cuadrupedia', 'cadera', 'gluteos_femorales', [], 'casa', 'corp', { munecas: 'M' }, null, null, ['gluteos'],
+    ['Manos bajo hombros y rodillas bajo cadera.', 'Sube el talón hacia el techo sin girar la cadera.', 'Abdomen firme para no arquear.']],
+  ['extension-cuadriceps', 41, 'Extensión de cuádriceps en máquina', 'rodilla', 'cuadriceps', [], 'gym', 'ext', { rodillas: 'M' }, 2.5, 5, ['cuadriceps'],
+    ['Rodilla alineada con el eje de la máquina.', 'Extiende completo y aprieta 1 s arriba.', 'Baja lento en 2–3 segundos.']],
+  ['sentadilla-hack', 42, 'Sentadilla hack en máquina', 'rodilla', 'cuadriceps', ['gluteos_femorales'], 'gym', 'ext', { rodillas: 'M' }, 5, 10, ['cuadriceps', 'gluteos'],
+    ['Espalda completamente apoyada en el respaldo.', 'Baja controlado sin despegar la cadera.', 'Empuja con todo el pie.']],
+  ['step-up', 43, 'Subida al cajón (step-up)', 'rodilla', 'gluteos_femorales', ['cuadriceps'], 'casa', 'corp', { rodillas: 'M' }, 2, null, ['gluteos', 'cuadriceps'],
+    ['Apoya todo el pie en el cajón.', 'Sube con la pierna de arriba, sin impulsarte con la de abajo.', 'Baja lento y controlado.']],
+  ['sentadilla-sumo', 44, 'Sentadilla sumo con mancuerna', 'rodilla', 'gluteos_femorales', ['cuadriceps'], 'mancuernas_ligas', 'ext', { rodillas: 'M' }, 2, 5, ['gluteos', 'cuadriceps'],
+    ['Pies más abiertos que los hombros y puntas afuera.', 'Rodillas siguen la dirección de los pies.', 'Sube apretando glúteos.']],
+  ['curl-femoral-deslizadores', 45, 'Curl femoral con deslizadores o toalla', 'cadera', 'gluteos_femorales', [], 'casa', 'corp', {}, null, null, ['femorales', 'gluteos'],
+    ['Boca arriba con los talones sobre una toalla en piso liso.', 'Sube la cadera y arrastra los talones hacia ti.', 'Regresa lento sin bajar la cadera.']],
+  ['buenos-dias', 46, 'Buenos días con barra', 'cadera', 'gluteos_femorales', ['espalda'], 'gym', 'ext', { espalda_baja: 'A' }, 2.5, 5, ['femorales', 'gluteos'],
+    ['Barra en la espalda alta y rodillas semiflexionadas.', 'Lleva la cadera atrás con la espalda neutra.', 'Poco peso, busca el estiramiento femoral.']],
+  ['hiperextension-gluteo', 47, 'Hiperextensión 45° enfocada en glúteo', 'cadera', 'gluteos_femorales', ['espalda'], 'gym', 'corp', { espalda_baja: 'M' }, 2.5, null, ['gluteos', 'femorales'],
+    ['Cadera apoyada al borde del cojín.', 'Sube apretando glúteos, no la espalda baja.', 'No pases de la línea recta arriba.']],
+  ['elevacion-talones-maquina', 48, 'Elevación de talones en máquina', 'gemelos', 'gemelos', [], 'gym', 'ext', {}, 5, 10, ['gemelos'],
+    ['Rango completo: abajo estira, arriba aprieta.', 'Pausa 1 s arriba.', 'Rodillas firmes, sin rebotar.']],
+  ['press-inclinado-mancuernas', 49, 'Press inclinado con mancuernas', 'empuje_h', 'pecho', ['hombros', 'triceps'], 'mancuernas_ligas', 'ext', { hombros: 'M' }, 2, 5, ['pecho', 'hombros'],
+    ['Banco a 30–45°.', 'Baja las mancuernas a la parte alta del pecho.', 'Escápulas juntas todo el movimiento.']],
+  ['aperturas-mancuernas', 50, 'Aperturas con mancuernas', 'empuje_h', 'pecho', [], 'mancuernas_ligas', 'ext', { hombros: 'M' }, 1, 2.5, ['pecho'],
+    ['Codos ligeramente flexionados y fijos.', 'Abre hasta sentir estiramiento sin dolor.', 'Junta como si abrazaras un árbol.']],
+  ['cruce-poleas', 51, 'Cruce de poleas (aperturas en polea)', 'empuje_h', 'pecho', [], 'gym', 'ext', {}, 2.5, 5, ['pecho'],
+    ['Un pie adelante y torso un poco inclinado.', 'Junta las manos frente al pecho apretando.', 'Regresa lento controlando la apertura.']],
+  ['fondos-banco', 52, 'Fondos de tríceps en banco', 'triceps', 'triceps', ['pecho', 'hombros'], 'casa', 'corp', { hombros: 'A', munecas: 'A' }, null, null, ['triceps'],
+    ['Manos al borde del banco y espalda cerca de él.', 'Baja hasta codos a 90° sin abrirlos.', 'Empuja extendiendo completo.']],
+  ['press-frances', 53, 'Press francés (barra Z o mancuernas)', 'triceps', 'triceps', [], 'mancuernas_ligas', 'ext', { munecas: 'M' }, 1, 2.5, ['triceps'],
+    ['Acostado, codos apuntando al techo.', 'Baja el peso hacia la frente doblando solo los codos.', 'Extiende completo sin abrir los codos.']],
+  ['extension-triceps-sobre-cabeza', 54, 'Extensión de tríceps sobre la cabeza', 'triceps', 'triceps', [], 'mancuernas_ligas', 'ext', { hombros: 'M' }, 1, 2.5, ['triceps'],
+    ['Codos al frente y cerca de la cabeza.', 'Baja detrás de la nuca con control.', 'Extiende sin arquear la espalda baja.']],
+  ['curl-martillo', 55, 'Curl martillo', 'biceps', 'biceps', [], 'mancuernas_ligas', 'ext', {}, 1, 2.5, ['biceps'],
+    ['Palmas mirándose entre sí.', 'Codos pegados al cuerpo.', 'Sube y baja sin balanceo.']],
+  ['curl-polea', 56, 'Curl de bíceps en polea', 'biceps', 'biceps', [], 'gym', 'ext', { munecas: 'M' }, 2.5, 5, ['biceps'],
+    ['Da un paso atrás para tener tensión abajo.', 'Codos fijos a los costados.', 'Aprieta arriba y baja lento.']],
+  ['curl-liga', 57, 'Curl de bíceps con liga', 'biceps', 'biceps', [], 'mancuernas_ligas', 'liga', {}, null, null, ['biceps'],
+    ['Pisa la liga con ambos pies.', 'Codos fijos y muñecas neutras.', 'Controla la bajada.']],
+  ['jalon-agarre-cerrado', 58, 'Jalón al pecho con agarre cerrado', 'tiron_v', 'espalda', ['biceps'], 'gym', 'ext', {}, 2.5, 5, ['espalda', 'biceps'],
+    ['Usa el maneral en V o un agarre estrecho.', 'Lleva el maneral al esternón con el pecho alto.', 'Sube controlando hasta estirar dorsales.']],
+  ['pullover-polea', 59, 'Pullover en polea (brazos rectos)', 'tiron_v', 'espalda', [], 'gym', 'ext', { hombros: 'M' }, 2.5, 5, ['espalda'],
+    ['Brazos casi rectos y torso inclinado.', 'Lleva la barra hacia los muslos con los dorsales.', 'Regresa lento hasta la altura de la cabeza.']],
+  ['remo-maquina', 60, 'Remo en máquina con pecho apoyado', 'tiron_h', 'espalda', ['biceps'], 'gym', 'ext', {}, 2.5, 5, ['espalda', 'biceps'],
+    ['Pecho firme contra el apoyo.', 'Jala con los codos atrás juntando escápulas.', 'Estira completo al regresar.']],
+  ['remo-inclinado-mancuernas', 61, 'Remo con mancuernas en banco inclinado', 'tiron_h', 'espalda', ['biceps'], 'mancuernas_ligas', 'ext', {}, 2, 5, ['espalda', 'biceps'],
+    ['Boca abajo en banco a 30–45°.', 'Jala las mancuernas hacia la cadera.', 'Pausa 1 s arriba apretando la espalda.']],
+  ['pajaros', 62, 'Pájaros (deltoide posterior)', 'hombro_acc', 'hombros', ['espalda'], 'mancuernas_ligas', 'ext', {}, 1, 2.5, ['hombros', 'espalda'],
+    ['Torso inclinado al frente con espalda neutra.', 'Abre los brazos a los lados con codos suaves.', 'Piensa en llevar las manos lejos, no arriba.']],
+  ['elevaciones-frontales', 63, 'Elevaciones frontales', 'hombro_acc', 'hombros', [], 'mancuernas_ligas', 'ext', { hombros: 'M' }, 1, 2.5, ['hombros'],
+    ['Sube hasta la altura de los ojos.', 'Sin impulso de la espalda.', 'Baja en 2 segundos.']],
+  ['press-hombro-maquina', 64, 'Press de hombro en máquina', 'empuje_v', 'hombros', ['triceps'], 'gym', 'ext', { hombros: 'A' }, 2.5, 5, ['hombros', 'triceps'],
+    ['Manijas a la altura de los hombros al empezar.', 'Empuja sin bloquear los codos arriba.', 'Espalda pegada al respaldo.']],
+  ['elevacion-lateral-polea', 65, 'Elevación lateral en polea', 'hombro_acc', 'hombros', [], 'gym', 'ext', { hombros: 'M' }, 2.5, 5, ['hombros'],
+    ['Polea baja del lado contrario al brazo que trabaja.', 'Sube hasta la altura del hombro.', 'Controla la bajada.']],
+  ['crunch', 66, 'Crunch abdominal', 'core', 'core', [], 'casa', 'corp', {}, null, null, ['core'],
+    ['Espalda baja apoyada en el suelo.', 'Sube despegando solo los hombros.', 'Exhala al subir.']],
+  ['elevacion-piernas', 67, 'Elevación de piernas', 'core', 'core', [], 'casa', 'corp', { espalda_baja: 'M' }, null, null, ['core'],
+    ['Acostado o colgado, abdomen apretado.', 'Sube las piernas sin balanceo.', 'Baja lento sin arquear la espalda.']],
+  ['pallof', 68, 'Press Pallof (antirrotación)', 'core', 'core', [], 'mancuernas_ligas', 'liga', {}, null, null, ['core'],
+    ['Liga o polea a la altura del pecho, de lado.', 'Empuja al frente sin dejar que el torso gire.', 'Sostén 2 s con los brazos extendidos.']],
+  ['plancha-lateral', 69, 'Plancha lateral', 'core', 'core', [], 'casa', 'tiempo', { hombros: 'M' }, null, null, ['core'],
+    ['Codo debajo del hombro.', 'Cuerpo en línea recta de cabeza a pies.', 'Cadera arriba sin dejarla caer.']],
+];
+
+const EXPANSION: readonly Exercise[] = EXPANSION_ROWS.map(
+  ([id, libraryNumber, name, pattern, primaryMuscle, secondaryMuscles, minEquipment, loadType, stress, incrementKg, incrementLb, targets, techniqueTips]) => ({
+    id,
+    ownerId: null,
+    libraryNumber,
+    name,
+    pattern,
+    primaryMuscle,
+    secondaryMuscles,
+    minEquipment,
+    loadType,
+    stress,
+    incrementKg,
+    incrementLb,
+    techniqueTips,
+    targets,
+  })
+);
+
+/** Objetivos finos para los ejercicios de pierna de la biblioteca original. */
+const BASE_TARGETS: Readonly<Record<string, MuscleTarget[]>> = {
+  'sentadilla-barra': ['cuadriceps', 'gluteos'],
+  'sentadilla-goblet': ['cuadriceps', 'gluteos'],
+  'prensa-pierna': ['cuadriceps', 'gluteos'],
+  'sentadilla-peso-corporal': ['cuadriceps', 'gluteos'],
+  zancada: ['cuadriceps', 'gluteos'],
+  'sentadilla-bulgara': ['gluteos', 'cuadriceps'],
+  'peso-muerto-convencional': ['gluteos', 'femorales', 'espalda'],
+  'peso-muerto-rumano': ['femorales', 'gluteos'],
+  'hip-thrust': ['gluteos'],
+  'puente-gluteo': ['gluteos'],
+  'curl-femoral-maquina': ['femorales'],
+  'peso-muerto-rumano-una-pierna': ['femorales', 'gluteos'],
+  'face-pull': ['hombros', 'espalda'],
+};
+
+export const EXERCISE_LIBRARY: readonly Exercise[] = [
+  ...BASE_LIBRARY.map((ex) => (BASE_TARGETS[ex.id] ? { ...ex, targets: BASE_TARGETS[ex.id] } : ex)),
+  ...EXPANSION,
+];
+
+function muscleToTargets(m: MuscleGroup, pattern: MovementPattern): MuscleTarget[] {
+  if (m === 'gluteos_femorales') return pattern === 'cadera' ? ['gluteos', 'femorales'] : ['gluteos'];
+  return [m];
+}
+
+/** Objetivos finos de cualquier ejercicio (biblioteca o personalizado). El primero es el principal. */
+export function exerciseTargets(ex: Pick<Exercise, 'targets' | 'primaryMuscle' | 'secondaryMuscles' | 'pattern'>): MuscleTarget[] {
+  if (ex.targets && ex.targets.length > 0) return ex.targets;
+  const out: MuscleTarget[] = [];
+  for (const t of muscleToTargets(ex.primaryMuscle, ex.pattern)) if (!out.includes(t)) out.push(t);
+  for (const m of ex.secondaryMuscles) {
+    for (const t of muscleToTargets(m, ex.pattern)) if (!out.includes(t)) out.push(t);
+  }
+  return out;
+}
+
+export const MUSCLE_TARGET_LABELS: Readonly<Record<MuscleTarget, string>> = {
+  pecho: 'Pecho',
+  espalda: 'Espalda',
+  hombros: 'Hombros',
+  biceps: 'Bíceps',
+  triceps: 'Tríceps',
+  cuadriceps: 'Cuádriceps',
+  gluteos: 'Glúteo',
+  femorales: 'Femoral',
+  gemelos: 'Pantorrilla',
+  core: 'Core / abdomen',
+};
+
 export const CURATED_ORDER: Record<MovementPattern, Record<EquipmentLevel, readonly number[]>> = {
   rodilla: {
-    gym: [1, 3, 2, 6, 5, 4],
-    mancuernas_ligas: [2, 6, 5, 4],
-    casa: [4, 6, 5],
+    gym: [1, 3, 2, 6, 5, 4, 42, 41, 44, 43],
+    mancuernas_ligas: [2, 6, 5, 4, 44, 43],
+    casa: [4, 6, 5, 43],
   },
   cadera: {
-    gym: [8, 9, 7, 11, 12, 10],
-    mancuernas_ligas: [8, 9, 12, 10],
-    casa: [10, 12],
+    gym: [8, 9, 7, 11, 12, 10, 36, 37, 47, 46, 38, 39, 45, 40],
+    mancuernas_ligas: [8, 9, 12, 10, 38, 39, 45, 40],
+    casa: [10, 12, 39, 45, 40],
   },
   empuje_h: {
-    gym: [13, 14, 15, 16],
-    mancuernas_ligas: [14, 16],
+    gym: [13, 14, 15, 16, 49, 51, 50],
+    mancuernas_ligas: [14, 16, 49, 50],
     casa: [16],
   },
   empuje_v: {
-    gym: [18, 17, 19],
+    gym: [18, 17, 19, 64],
     mancuernas_ligas: [18, 19],
     casa: [19],
   },
   tiron_h: {
-    gym: [22, 21, 20, 23, 24],
-    mancuernas_ligas: [21, 23, 24],
+    gym: [22, 21, 20, 23, 24, 60, 61],
+    mancuernas_ligas: [21, 23, 24, 61],
     casa: [24],
   },
   tiron_v: {
-    gym: [26, 25, 27],
+    gym: [26, 25, 27, 58, 59],
     mancuernas_ligas: [27],
     casa: [],
   },
   hombro_acc: {
-    gym: [28, 29, 30],
-    mancuernas_ligas: [28, 29, 30],
+    gym: [28, 29, 30, 62, 65, 63],
+    mancuernas_ligas: [28, 29, 30, 62, 63],
     casa: [30],
   },
   biceps: {
-    gym: [31],
-    mancuernas_ligas: [31],
+    gym: [31, 55, 56, 57],
+    mancuernas_ligas: [31, 55, 57],
     casa: [],
   },
   triceps: {
-    gym: [32],
-    mancuernas_ligas: [32],
-    casa: [],
+    gym: [32, 53, 54, 52],
+    mancuernas_ligas: [32, 53, 54, 52],
+    casa: [52],
   },
   gemelos: {
-    gym: [33],
+    gym: [33, 48],
     mancuernas_ligas: [33],
     casa: [33],
   },
   core: {
-    gym: [34, 35],
-    mancuernas_ligas: [34, 35],
-    casa: [34, 35],
+    gym: [34, 35, 66, 67, 68, 69],
+    mancuernas_ligas: [34, 35, 66, 67, 68, 69],
+    casa: [34, 35, 66, 67, 69],
+  },
+};
+
+/**
+ * Orden curado cuando un slot pide un músculo objetivo concreto (p. ej. "glúteo" dentro de
+ * cadera). Mezcla patrones: el slot ya filtra por patrón, así que basta un orden por objetivo.
+ */
+export const CURATED_BY_TARGET: Partial<Record<MuscleTarget, Record<EquipmentLevel, readonly number[]>>> = {
+  gluteos: {
+    gym: [9, 36, 6, 37, 43, 47, 44, 7, 12, 8, 39, 38, 10, 40, 3, 1, 2, 42, 5],
+    mancuernas_ligas: [9, 6, 38, 44, 43, 12, 8, 39, 10, 40, 2, 5],
+    casa: [10, 6, 39, 43, 40, 12, 5, 4],
+  },
+  femorales: {
+    gym: [8, 11, 7, 46, 12, 47, 45, 39],
+    mancuernas_ligas: [8, 12, 45, 39],
+    casa: [12, 45, 39],
+  },
+  cuadriceps: {
+    gym: [1, 42, 3, 41, 2, 6, 5, 4],
+    mancuernas_ligas: [2, 6, 5, 4, 44],
+    casa: [4, 6, 5, 43],
+  },
+  pecho: {
+    gym: [13, 14, 15, 49, 51, 50, 16],
+    mancuernas_ligas: [14, 49, 50, 16],
+    casa: [16],
+  },
+  espalda: {
+    gym: [26, 22, 21, 25, 60, 20, 58, 61, 59, 23, 24, 27],
+    mancuernas_ligas: [21, 61, 23, 27, 24],
+    casa: [24],
   },
 };
 

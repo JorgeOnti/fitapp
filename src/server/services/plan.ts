@@ -454,6 +454,11 @@ export async function toggleFavoriteService(
     return ok({ isFavorite: false });
   }
 
+  await ctx.supabase
+    .from('exercise_dislikes')
+    .delete()
+    .eq('user_id', auth.data.userId)
+    .eq('exercise_id', exerciseId);
   const { error } = await ctx.supabase
     .from('favorites')
     .insert({ user_id: auth.data.userId, exercise_id: exerciseId });

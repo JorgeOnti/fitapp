@@ -1,8 +1,11 @@
 'use client';
 
-import { Plus, RotateCcw } from 'lucide-react';
+import { ArrowRight, Plus, RotateCcw, X } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { TEMPLATE_TITLES } from '@/domain/generator/days';
+import type { PriorityMuscle, SplitMode, TemplateId } from '@/domain/types';
 import { BigButton } from '@/components/ui/BigButton';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Chip } from '@/components/ui/Chip';
@@ -26,6 +29,42 @@ const DOW_LABELS = [
   [7, 'D'],
 ] as const;
 
+const DAY_OPTIONS: readonly [TemplateId, string][] = [
+  ['PECHO-ESPALDA', TEMPLATE_TITLES['PECHO-ESPALDA']],
+  ['TIRON', TEMPLATE_TITLES.TIRON],
+  ['EMPUJE', TEMPLATE_TITLES.EMPUJE],
+  ['PECHO-TRICEPS', TEMPLATE_TITLES['PECHO-TRICEPS']],
+  ['ESPALDA-HOMBRO', TEMPLATE_TITLES['ESPALDA-HOMBRO']],
+  ['HOMBRO-TRICEPS', TEMPLATE_TITLES['HOMBRO-TRICEPS']],
+  ['HOMBRO-BRAZOS', TEMPLATE_TITLES['HOMBRO-BRAZOS']],
+  ['BRAZOS', TEMPLATE_TITLES.BRAZOS],
+  ['TORSO-A', 'Torso completo'],
+  ['GLUTEO-CUAD', TEMPLATE_TITLES['GLUTEO-CUAD']],
+  ['GLUTEO-FEMORAL', TEMPLATE_TITLES['GLUTEO-FEMORAL']],
+  ['GLUTEO', TEMPLATE_TITLES.GLUTEO],
+  ['PIERNA-A', 'Pierna completa'],
+  ['FB-A', 'Full body'],
+];
+const DAY_LABEL = new Map<TemplateId, string>(DAY_OPTIONS);
+
+const PRESETS: readonly { label: string; days: TemplateId[] }[] = [
+  { label: '3 días: pecho+espalda · pierna · hombro+brazos', days: ['PECHO-ESPALDA', 'PIERNA-A', 'HOMBRO-BRAZOS'] },
+  { label: '4 días con 2 de glúteo', days: ['PECHO-ESPALDA', 'GLUTEO-CUAD', 'HOMBRO-BRAZOS', 'GLUTEO-FEMORAL'] },
+  { label: '5 días (más espalda)', days: ['TIRON', 'GLUTEO-CUAD', 'EMPUJE', 'GLUTEO-FEMORAL', 'FB-A'] },
+  { label: 'Full body ×3', days: ['FB-A', 'FB-A', 'FB-A'] },
+];
+
+const PRIORITY_OPTIONS: readonly [PriorityMuscle, string][] = [
+  ['gluteos', 'Glúteo'],
+  ['espalda', 'Espalda'],
+  ['pecho', 'Pecho'],
+  ['hombros', 'Hombros'],
+  ['brazos', 'Brazos'],
+  ['cuadriceps', 'Cuádriceps'],
+  ['femorales', 'Femoral'],
+  ['core', 'Core'],
+];
+
 export interface SurveySportOption {
   id: string;
   name: string;
@@ -37,6 +76,8 @@ export function SurveyClient({
   weekStart,
   sportsCatalog,
   initial,
+  preferenceCounts,
+  midWeek,
 }: {
   weekStart: string;
   sportsCatalog: SurveySportOption[];
@@ -47,7 +88,13 @@ export function SurveyClient({
     sports: { sportId: string; days: number[] }[];
     focus: Focus;
     pains: PainZone[];
+    splitMode: SplitMode;
+    dayFocuses: TemplateId[];
+    priorityMuscles: PriorityMuscle[];
   };
+  preferenceCounts: { likes: number; dislikes: number };
+  /** Si la semana ya empezó: cuántos entrenos lleva (para avisar que no se pierden). */
+  midWeek: { doneCount: number } | null;
 }) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -60,7 +107,18 @@ export function SurveyClient({
   );
   const [focus, setFocus] = useState<Focus>(initial.focus);
   const [pains, setPains] = useState<PainZone[]>(initial.pains);
+  const [splitMode, setSplitMode] = useState<SplitMode>(initial.splitMode);
+  const [dayFocuses, setDayFocuses] = useState<TemplateId[]>(initial.dayFocuses);
+  const [priorities, setPriorities] = useState<PriorityMuscle[]>(initial.priorityMuscles);
   const [pending, setPending] = useState(false);
+
+  const sportDays = new Set(selectedSports.flatMap((s) => s.days));
+  const freeDays = availableDays.filter((d) => !sportDays.has(d)).length;
+  const maxSessions = Math.max(0, Math.min(freeDays, 6 - sportDays.size));
+
+  function togglePriority(m: PriorityMuscle) {
+    setPriorities((prev) => (prev.includes(m) ? prev.filter((x) => x !== m) : [...prev, m]));
+  }
 
   const [newSportOpen, setNewSportOpen] = useState(false);
   const [newSportName, setNewSportName] = useState('');
@@ -129,9 +187,13 @@ export function SurveyClient({
       sports: selectedSports,
       focus,
       pains,
+      splitMode: splitMode === 'custom' && dayFocuses.length > 0 ? 'custom' : 'auto',
+      dayFocuses,
+      priorityMuscles: priorities,
     });
     setPending(false);
     if (res.ok) {
+      if (res.data.message) showToast({ message: res.data.message, durationMs: 7000 });
       router.push(`/plan/${weekStart}`);
       router.refresh();
     } else {
@@ -298,6 +360,137 @@ export function SurveyClient({
           ))}
         </ChipGroup>
       </section>
+
+      <section className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 space-y-3">
+        <div>
+          <h2 className="text-sm font-bold">¿Qué toca cada día?</h2>
+          <p className="text-xs text-[var(--text-muted)]">
+            Elige tú los grupos musculares o deja que la app arme la división.
+          </p>
+        </div>
+        <ChipGroup role="radiogroup" label="División de la semana">
+          <Chip radio selected={splitMode === 'auto'} onClick={() => setSplitMode('auto')}>
+            Automático
+          </Chip>
+          <Chip radio selected={splitMode === 'custom'} onClick={() => setSplitMode('custom')}>
+            Yo elijo por grupo muscular
+          </Chip>
+        </ChipGroup>
+
+        {splitMode === 'custom' ? (
+          <div className="space-y-3">
+            {dayFocuses.length > 0 ? (
+              <ol className="space-y-1.5" aria-label="Días de entreno elegidos">
+                {dayFocuses.map((t, idx) => (
+                  <li
+                    key={`${t}-${idx}`}
+                    className={`rounded-2xl border px-3 py-2 flex items-center justify-between gap-2 ${
+                      idx < maxSessions
+                        ? 'bg-[var(--surface-2)] border-[var(--border)]'
+                        : 'bg-[var(--warning)]/10 border-[var(--warning)]/40'
+                    }`}
+                  >
+                    <span className="text-sm font-semibold">
+                      <span className="text-[var(--text-muted)] tabular-nums mr-2">Día {idx + 1}</span>
+                      {DAY_LABEL.get(t) ?? t}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Quitar ${DAY_LABEL.get(t) ?? t}`}
+                      onClick={() => setDayFocuses((prev) => prev.filter((_, i) => i !== idx))}
+                      className="min-w-[40px] min-h-[40px] rounded-full bg-[var(--surface)] text-[var(--text-muted)] inline-flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="text-xs text-[var(--text-muted)]">Toca los días en el orden que quieres hacerlos.</p>
+            )}
+            {dayFocuses.length > maxSessions ? (
+              <p className="text-xs font-semibold text-[var(--warning)]">
+                Solo caben {maxSessions} entrenos con tus días disponibles (dejamos al menos 1 de descanso); los
+                marcados en amarillo no se programarán.
+              </p>
+            ) : null}
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-[var(--text-muted)]">Agregar día</p>
+              <ChipGroup label="Tipos de día">
+                {DAY_OPTIONS.map(([t, label]) => (
+                  <Chip
+                    key={t}
+                    showCheck={false}
+                    disabled={dayFocuses.length >= 7}
+                    onClick={() => setDayFocuses((prev) => [...prev, t])}
+                  >
+                    + {label}
+                  </Chip>
+                ))}
+              </ChipGroup>
+            </div>
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-[var(--text-muted)]">Ideas rápidas</p>
+              <div className="flex flex-col gap-1.5">
+                {PRESETS.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setDayFocuses(preset.days)}
+                    className="min-h-[44px] rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-3 text-left text-sm cursor-pointer"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              La app acomoda estos días en tus días disponibles en ese orden, separando los días de pierna/glúteo
+              cuando se puede. Si repites Full body, Torso o Pierna, alterna variantes A/B/C.
+            </p>
+          </div>
+        ) : null}
+      </section>
+
+      <section className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 space-y-2.5">
+        <div>
+          <h2 className="text-sm font-bold">Músculos prioritarios</h2>
+          <p className="text-xs text-[var(--text-muted)]">
+            Les damos más ejercicios y series cuando ese día los trabaja (ideal 1–3).
+          </p>
+        </div>
+        <ChipGroup label="Músculos prioritarios">
+          {PRIORITY_OPTIONS.map(([m, label]) => (
+            <Chip key={m} selected={priorities.includes(m)} onClick={() => togglePriority(m)}>
+              {label}
+            </Chip>
+          ))}
+        </ChipGroup>
+      </section>
+
+      <Link
+        href="/ajustes/gustos"
+        className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 flex items-center justify-between gap-3"
+      >
+        <div className="min-w-0">
+          <p className="text-sm font-bold">👍 Mis ejercicios favoritos</p>
+          <p className="text-xs text-[var(--text-muted)]">
+            {preferenceCounts.likes + preferenceCounts.dislikes === 0
+              ? 'Dinos cuáles te gustan y cuáles no, por grupo muscular.'
+              : `${preferenceCounts.likes} me gustan · ${preferenceCounts.dislikes} no me gustan`}
+          </p>
+        </div>
+        <ArrowRight className="w-5 h-5 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
+      </Link>
+
+      {midWeek ? (
+        <div className="rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 py-3 text-xs text-[var(--text-muted)]">
+          🔒 La semana ya empezó: solo se cambia <strong className="text-[var(--text)]">de hoy en adelante</strong>.
+          {midWeek.doneCount > 0
+            ? ` Tus ${midWeek.doneCount} ${midWeek.doneCount === 1 ? 'entreno' : 'entrenos'} de esta semana se conservan y el plan nuevo los complementa (no repite lo que ya hiciste).`
+            : ' Los días pasados se conservan tal cual.'}
+        </div>
+      ) : null}
 
       <BigButton disabled={pending} onClick={() => void handleSubmit()}>
         {pending ? 'Generando…' : 'Generar mi semana ✨'}

@@ -14,6 +14,17 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const auth = authRes.data;
   const today = localDate(ctx.now(), auth.couple.timezone);
 
+  // Entreno en curso (para el banner "volver al entreno"). Ignora sesiones viejas olvidadas.
+  const { data: active } = await ctx.supabase
+    .from('workout_sessions')
+    .select('id, title, started_at')
+    .eq('user_id', auth.userId)
+    .eq('status', 'in_progress')
+    .gte('started_at', new Date(ctx.now().getTime() - 12 * 60 * 60 * 1000).toISOString())
+    .order('started_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
   return (
     <div
       data-theme={auth.profile.theme}
@@ -21,7 +32,12 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       data-partner-accent={auth.partner?.accent_color ?? 'menta'}
       className="min-h-dvh bg-[var(--bg)] text-[var(--text)]"
     >
-      <AppShell today={today}>{children}</AppShell>
+      <AppShell
+        today={today}
+        activeSession={active ? { id: active.id, title: active.title, startedAt: active.started_at } : null}
+      >
+        {children}
+      </AppShell>
     </div>
   );
 }

@@ -1,69 +1,36 @@
 'use client';
 
-export interface RestTimerState {
-  sessionId: string;
-  endsAtMs: number;
-  totalSeconds: number;
-}
+import { loadStoredRestTimer, saveStoredRestTimer, type StoredRestTimer } from './workout-store';
 
-const STORAGE_KEY = 'fitapp-rest-timer';
+export type RestTimerState = StoredRestTimer;
 
-export function readRestTimer(): RestTimerState | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<RestTimerState>;
-    if (
-      typeof parsed.sessionId === 'string' &&
-      typeof parsed.endsAtMs === 'number' &&
-      typeof parsed.totalSeconds === 'number'
-    ) {
-      return parsed as RestTimerState;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-export function startRestTimer(sessionId: string, seconds: number, nowMs = Date.now()): RestTimerState {
+export function createRestTimer(sessionId: string, seconds: number, nowMs = Date.now()): RestTimerState {
   const safe = Math.max(5, Math.round(seconds));
-  const state: RestTimerState = {
-    sessionId,
-    endsAtMs: nowMs + safe * 1000,
-    totalSeconds: safe,
-  };
-  if (typeof window !== 'undefined') {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  }
-  return state;
+  return { sessionId, endsAtMs: nowMs + safe * 1000, totalSeconds: safe };
 }
 
-export function adjustRestTimer(deltaSeconds: number, nowMs = Date.now()): RestTimerState | null {
-  const current = readRestTimer();
+export function adjustRestTimer(
+  current: RestTimerState | null,
+  deltaSeconds: number,
+  nowMs = Date.now()
+): RestTimerState | null {
   if (!current) return null;
   const remaining = Math.max(0, Math.round((current.endsAtMs - nowMs) / 1000));
   const nextRemaining = Math.max(0, remaining + deltaSeconds);
-  if (nextRemaining <= 0) {
-    clearRestTimer();
-    return null;
-  }
-  const next: RestTimerState = {
+  if (nextRemaining <= 0) return null;
+  return {
     sessionId: current.sessionId,
     endsAtMs: nowMs + nextRemaining * 1000,
     totalSeconds: Math.max(current.totalSeconds, nextRemaining),
   };
-  if (typeof window !== 'undefined') {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  }
-  return next;
 }
 
-export function clearRestTimer(): void {
-  if (typeof window !== 'undefined') {
-    window.localStorage.removeItem(STORAGE_KEY);
-  }
+export async function persistRestTimer(timer: RestTimerState | null): Promise<void> {
+  await saveStoredRestTimer(timer);
+}
+
+export async function readRestTimer(): Promise<RestTimerState | null> {
+  return loadStoredRestTimer();
 }
 
 export function getRemainingRestSeconds(timer: RestTimerState | null, nowMs = Date.now()): number {
@@ -76,4 +43,8 @@ export function formatTimerMMSS(seconds: number): string {
   const m = Math.floor(s / 60);
   const rem = s % 60;
   return `${m}:${String(rem).padStart(2, '0')}`;
+}
+
+export function formatClockTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
 }

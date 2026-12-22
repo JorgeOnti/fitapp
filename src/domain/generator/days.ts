@@ -2,6 +2,7 @@ import { IMPACT_WEIGHT, findSportById } from '../sports';
 import type {
   IsoDow,
   PartnerAvailability,
+  PriorityMuscle,
   Sport,
   SurveySportEntry,
   TemplateId,
@@ -31,16 +32,88 @@ export const TEMPLATE_TITLES: Record<TemplateId, string> = {
   'TORSO-B': 'Torso B',
   'PIERNA-A': 'Pierna A',
   'PIERNA-B': 'Pierna B',
-  EMPUJE: 'Empuje',
-  TIRON: 'Tirón',
+  EMPUJE: 'Pecho, hombro y tríceps',
+  TIRON: 'Espalda y bíceps',
+  'PECHO-ESPALDA': 'Pecho y espalda',
+  'PECHO-TRICEPS': 'Pecho y tríceps',
+  'HOMBRO-TRICEPS': 'Hombro y tríceps',
+  'HOMBRO-BRAZOS': 'Hombro y brazos',
+  'ESPALDA-HOMBRO': 'Espalda y hombro',
+  BRAZOS: 'Brazos',
+  'GLUTEO-CUAD': 'Glúteo y cuádriceps',
+  'GLUTEO-FEMORAL': 'Glúteo y femoral',
+  GLUTEO: 'Glúteo',
 };
+
+export const ALL_TEMPLATE_IDS = Object.keys(TEMPLATE_TITLES) as TemplateId[];
+
+export function isTemplateId(value: unknown): value is TemplateId {
+  return typeof value === 'string' && (ALL_TEMPLATE_IDS as string[]).includes(value);
+}
 
 export type LegLoad = 'alta' | 'media' | 'ninguna';
 
+const HIGH_LEG_TEMPLATES = new Set<TemplateId>([
+  'PIERNA-A',
+  'PIERNA-B',
+  'GLUTEO-CUAD',
+  'GLUTEO-FEMORAL',
+  'GLUTEO',
+]);
+
 export function templateLegLoad(template: TemplateId): LegLoad {
-  if (template === 'PIERNA-A' || template === 'PIERNA-B') return 'alta';
+  if (HIGH_LEG_TEMPLATES.has(template)) return 'alta';
   if (template === 'FB-A' || template === 'FB-B' || template === 'FB-C') return 'media';
   return 'ninguna';
+}
+
+/** Agrupa variantes (FB-B → FB-A, TORSO-B → TORSO-A, PIERNA-B → PIERNA-A). */
+export function templateFamily(template: TemplateId): TemplateId {
+  if (template === 'FB-B' || template === 'FB-C') return 'FB-A';
+  if (template === 'TORSO-B') return 'TORSO-A';
+  if (template === 'PIERNA-B') return 'PIERNA-A';
+  return template;
+}
+
+const VARIANTS: Partial<Record<TemplateId, readonly TemplateId[]>> = {
+  'FB-A': ['FB-A', 'FB-B', 'FB-C'],
+  'TORSO-A': ['TORSO-A', 'TORSO-B'],
+  'PIERNA-A': ['PIERNA-A', 'PIERNA-B'],
+};
+
+/** Si un tipo de día se repite en la semana, alterna sus variantes (Full body A, B, C…). */
+export function expandVariants(list: readonly TemplateId[]): TemplateId[] {
+  const counts = new Map<TemplateId, number>();
+  return list.map((t) => {
+    const fam = templateFamily(t);
+    const variants = VARIANTS[fam];
+    if (!variants) return t;
+    const c = counts.get(fam) ?? 0;
+    counts.set(fam, c + 1);
+    return variants[c % variants.length]!;
+  });
+}
+
+/** División automática; con glúteo prioritario los días de pierna se vuelven de glúteo. */
+export function autoSplit(n: number, priorities: readonly PriorityMuscle[] = []): TemplateId[] {
+  const base = TEMPLATE_SPLITS[n] ?? [];
+  if (!priorities.includes('gluteos')) return [...base];
+  return base.map((t) => (t === 'PIERNA-A' ? 'GLUTEO-CUAD' : t === 'PIERNA-B' ? 'GLUTEO-FEMORAL' : t));
+}
+
+/**
+ * Quita de `planned` una ocurrencia por cada plantilla ya hecha esta semana (por familia).
+ * Las sesiones libres (null) o de otro tipo no quitan nada aquí; el llamador descuenta el total.
+ */
+export function removeDone(planned: readonly TemplateId[], done: readonly (TemplateId | null)[]): TemplateId[] {
+  const left = [...planned];
+  for (const t of done) {
+    if (!t) continue;
+    const fam = templateFamily(t);
+    const idx = left.findIndex((p) => templateFamily(p) === fam);
+    if (idx >= 0) left.splice(idx, 1);
+  }
+  return left;
 }
 
 export function sportDaysMap(
@@ -216,13 +289,16 @@ export function scoreAssignment(
 
 export function assignDays(
   candidates: readonly IsoDow[],
-  n: number,
+  splitOrCount: number | readonly TemplateId[],
   highImpactDays: ReadonlySet<IsoDow>,
-  partner?: PartnerAvailability | null
+  partner?: PartnerAvailability | null,
+  options: { rotate?: boolean; fixed?: readonly DayAssignment[] } = {}
 ): DayAssignment[] {
-  if (n <= 0) return [];
-  const split = TEMPLATE_SPLITS[n];
-  if (!split) return [];
+  const split = typeof splitOrCount === 'number' ? TEMPLATE_SPLITS[splitOrCount] : splitOrCount;
+  if (!split || split.length === 0) return [];
+  const n = split.length;
+  const rotations = options.rotate === false ? 1 : split.length;
+  const fixed = options.fixed ?? [];
 
   const combos = combinations(candidates, n);
   let bestScore = -Infinity;
@@ -231,13 +307,13 @@ export function assignDays(
   let bestAssignments: DayAssignment[] = [];
 
   for (const combo of combos) {
-    for (let r = 0; r < split.length; r++) {
+    for (let r = 0; r < rotations; r++) {
       const rotated = rotateLeft(split, r);
       const candidateAssignments: DayAssignment[] = combo.map((day, idx) => ({
         day,
         template: rotated[idx]!,
       }));
-      const score = scoreAssignment(candidateAssignments, highImpactDays, partner);
+      const score = scoreAssignment([...fixed, ...candidateAssignments], highImpactDays, partner);
 
       const isBetter =
         score > bestScore ||

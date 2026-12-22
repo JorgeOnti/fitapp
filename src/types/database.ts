@@ -280,6 +280,40 @@ export type Database = {
         }
         Relationships: []
       }
+      exercise_dislikes: {
+        Row: {
+          created_at: string
+          exercise_id: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          exercise_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          exercise_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "exercise_dislikes_exercise_id_fkey"
+            columns: ["exercise_id"]
+            isOneToOne: false
+            referencedRelation: "exercises"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "exercise_dislikes_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       exercises: {
         Row: {
           created_at: string
@@ -1094,6 +1128,36 @@ export type Database = {
           },
         ]
       }
+      rest_timer_alerts: {
+        Row: {
+          ends_at: string
+          token: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          ends_at: string
+          token: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          ends_at?: string
+          token?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "rest_timer_alerts_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: true
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       session_exercises: {
         Row: {
           created_at: string
@@ -1527,8 +1591,11 @@ export type Database = {
           created_at: string
           duration_min: number
           equipment: Database["public"]["Enums"]["equipment_level"]
+          day_focuses: string[]
           focus: Database["public"]["Enums"]["training_focus"]
           id: string
+          priority_muscles: string[]
+          split_mode: string
           sports: NonNullable<Json>
           updated_at: string
           user_id: string
@@ -1541,8 +1608,11 @@ export type Database = {
           created_at?: string
           duration_min: number
           equipment: Database["public"]["Enums"]["equipment_level"]
+          day_focuses?: string[]
           focus: Database["public"]["Enums"]["training_focus"]
           id?: string
+          priority_muscles?: string[]
+          split_mode?: string
           sports?: NonNullable<Json>
           updated_at?: string
           user_id: string
@@ -1554,8 +1624,11 @@ export type Database = {
           created_at?: string
           duration_min?: number
           equipment?: Database["public"]["Enums"]["equipment_level"]
+          day_focuses?: string[]
           focus?: Database["public"]["Enums"]["training_focus"]
           id?: string
+          priority_muscles?: string[]
+          split_mode?: string
           sports?: NonNullable<Json>
           updated_at?: string
           user_id?: string

@@ -17,6 +17,8 @@ const logSportSchema = z.object({
 });
 
 const logCardioSchema = z.object({
+  /** Id generado en el cliente (idempotencia para la cola offline). */
+  id: z.string().uuid().optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   sessionId: z.string().uuid().nullable().optional(),
   cardioType: z.enum(['caminata', 'trote', 'bici', 'eliptica', 'remo', 'cuerda', 'hiit']),
@@ -113,6 +115,18 @@ export async function logCardioService(
   const parsed = logCardioSchema.safeParse(input);
   if (!parsed.success) return fail('VALIDATION', 'Revisa los datos del cardio.');
 
+  if (parsed.data.id) {
+    const { data: existing } = await ctx.supabase
+      .from('cardio_logs')
+      .select('id, kcal')
+      .eq('id', parsed.data.id)
+      .eq('user_id', auth.data.userId)
+      .maybeSingle();
+    if (existing) {
+      return ok({ id: existing.id, kcal: existing.kcal !== null ? roundKcal(Number(existing.kcal)) : null });
+    }
+  }
+
   const weightKg = await loadOwnBodyWeightKg(ctx, auth.data.userId, parsed.data.date);
   const met = metCardio(
     parsed.data.cardioType,
@@ -125,6 +139,7 @@ export async function logCardioService(
   const { data, error } = await ctx.supabase
     .from('cardio_logs')
     .insert({
+      ...(parsed.data.id ? { id: parsed.data.id } : {}),
       user_id: auth.data.userId,
       session_id: parsed.data.sessionId ?? null,
       date: parsed.data.date,
@@ -155,15 +170,19 @@ export async function logCardioService(
       .eq('date', parsed.data.date);
   }
 
-  await insertFeedEvent(ctx, auth.data.couple.id, auth.data.userId, 'cardio_logged', data.id, {
-    cardio_type: parsed.data.cardioType,
-    minutes: parsed.data.minutes,
-    intensity: parsed.data.intensity,
-    distance_km: parsed.data.distanceKm ?? null,
-    kcal: rawKcal !== null ? roundKcal(rawKcal) : null,
-  });
+  // El cardio hecho dentro de un entreno se reporta junto con la sesión (sin feed/push aparte).
+  const standalone = !parsed.data.sessionId;
+  if (standalone) {
+    await insertFeedEvent(ctx, auth.data.couple.id, auth.data.userId, 'cardio_logged', data.id, {
+      cardio_type: parsed.data.cardioType,
+      minutes: parsed.data.minutes,
+      intensity: parsed.data.intensity,
+      distance_km: parsed.data.distanceKm ?? null,
+      kcal: rawKcal !== null ? roundKcal(rawKcal) : null,
+    });
+  }
 
-  if (parsed.data.minutes >= 15 && auth.data.partner) {
+  if (standalone && parsed.data.minutes >= 15 && auth.data.partner) {
     const partnerId = auth.data.partner.id;
     const myName = auth.data.profile.display_name;
     ctx.scheduleAfter(async () => {

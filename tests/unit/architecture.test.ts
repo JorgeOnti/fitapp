@@ -82,7 +82,7 @@ describe('ST-* static & architecture guards', () => {
     }
   });
 
-  it('ST-05: 0006_library_seed.sql stays byte-for-byte in sync with TS library & sports', () => {
+  it('ST-05: 0008_library_seed_v2.sql stays byte-for-byte in sync with TS library & sports', () => {
     const output = execFileSync(
       process.execPath,
       [path.join(ROOT, 'node_modules/tsx/dist/cli.mjs'), path.join(ROOT, 'scripts/gen-exercise-seed.ts'), '--check'],

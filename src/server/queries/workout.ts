@@ -20,8 +20,13 @@ export interface SessionForLoggingView {
       seconds: number | null;
       isWarmup: boolean;
     }[];
+    /** Peso sugerido por el plan (progresión), en la unidad del usuario. */
+    suggestedDisplayWeight: number | null;
+    progressionHint: string | null;
   })[];
   cardioLogs: Tables<'cardio_logs'>[];
+  /** Cardio que el plan del día sugería (bloques de cardio). */
+  plannedCardio: Pick<Tables<'plan_cardio_blocks'>, 'id' | 'cardio_type' | 'minutes' | 'intensity'>[];
   prs: Tables<'personal_records'>[];
 }
 
@@ -70,6 +75,20 @@ export async function getSessionForLogging(
 
   const seRows = seRes.data ?? [];
   const exMap = new Map((exCatalogRes.data ?? []).map((e) => [e.id, e]));
+
+  const [planExRes, planCardioRes] = session.plan_day_id
+    ? await Promise.all([
+        ctx.supabase
+          .from('plan_exercises')
+          .select('exercise_id, suggested_weight_kg, progression_hint')
+          .eq('plan_day_id', session.plan_day_id),
+        ctx.supabase
+          .from('plan_cardio_blocks')
+          .select('id, cardio_type, minutes, intensity')
+          .eq('plan_day_id', session.plan_day_id),
+      ])
+    : [{ data: [] }, { data: [] }];
+  const planByEx = new Map((planExRes.data ?? []).map((p) => [p.exercise_id, p]));
   const lastPerf = await loadLastPerformanceForExercises(
     ctx,
     session.user_id,
@@ -107,8 +126,14 @@ export async function getSessionForLogging(
         seconds: g.seconds,
         isWarmup: g.isWarmup,
       })),
+      suggestedDisplayWeight:
+        planByEx.get(se.exercise_id)?.suggested_weight_kg != null
+          ? fromKg(Number(planByEx.get(se.exercise_id)!.suggested_weight_kg), unit)
+          : null,
+      progressionHint: planByEx.get(se.exercise_id)?.progression_hint ?? null,
     })),
     cardioLogs: cbRes.data ?? [],
+    plannedCardio: planCardioRes.data ?? [],
     prs: prRes.data ?? [],
   };
 }
