@@ -1,6 +1,6 @@
 'use client';
 
-import { createStore, del, entries, set } from 'idb-keyval';
+import { clear, createStore, delMany, entries, keys, set } from 'idb-keyval';
 
 export type SyncOp =
   | {
@@ -61,7 +61,7 @@ const outboxStore =
 
 const listeners = new Set<(pendingCount: number) => void>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
-let flushing = false;
+let inFlightFlush: Promise<{ flushed: number; remaining: number; ok: boolean }> | null = null;
 let backoffMs = 1000;
 let listenersAttached = false;
 
@@ -75,14 +75,20 @@ export async function listOutboxOps(): Promise<StoredOutboxEntry[]> {
   return all.map(([, val]) => val).sort((a, b) => a.createdAt - b.createdAt);
 }
 
+async function countOutboxOps(): Promise<number> {
+  if (!outboxStore) return 0;
+  const allKeys = await keys(outboxStore);
+  return allKeys.length;
+}
+
 async function notify() {
-  const ops = await listOutboxOps();
-  for (const fn of listeners) fn(ops.length);
+  const count = await countOutboxOps();
+  for (const fn of listeners) fn(count);
 }
 
 export function subscribeOutbox(fn: (pendingCount: number) => void): () => void {
   listeners.add(fn);
-  void listOutboxOps().then((ops) => fn(ops.length));
+  void countOutboxOps().then(fn);
   return () => {
     listeners.delete(fn);
   };
@@ -99,8 +105,7 @@ export async function enqueueOutboxOp(op: SyncOp, immediate = false): Promise<vo
 
 export async function clearOutboxOps(): Promise<void> {
   if (!outboxStore) return;
-  const all = await listOutboxOps();
-  await Promise.all(all.map((e) => del(e.key, outboxStore)));
+  await clear(outboxStore);
   await notify();
 }
 
@@ -112,17 +117,15 @@ export function scheduleFlush(delayMs = 1000): void {
   }, delayMs);
 }
 
-export async function flushOutbox(): Promise<{ flushed: number; remaining: number; ok: boolean }> {
-  if (!outboxStore || flushing) {
-    const ops = await listOutboxOps();
-    return { flushed: 0, remaining: ops.length, ok: true };
+async function runSingleFlush(): Promise<{ flushed: number; remaining: number; ok: boolean }> {
+  if (!outboxStore) {
+    return { flushed: 0, remaining: 0, ok: true };
   }
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    const ops = await listOutboxOps();
-    return { flushed: 0, remaining: ops.length, ok: false };
+    const remaining = await countOutboxOps();
+    return { flushed: 0, remaining, ok: false };
   }
 
-  flushing = true;
   let flushed = 0;
   try {
     const all = await listOutboxOps();
@@ -148,27 +151,54 @@ export async function flushOutbox(): Promise<{ flushed: number; remaining: numbe
       results?: { index: number; ok: boolean }[];
     };
     const results = json.results ?? [];
+    const keysToDelete: string[] = [];
     for (const r of results) {
-      if (r.ok && batch[r.index]) {
-        await del(batch[r.index]!.key, outboxStore);
-        flushed += 1;
+      const entry = batch[r.index];
+      if (r.ok && entry) {
+        keysToDelete.push(entry.key);
       }
+    }
+    if (keysToDelete.length > 0) {
+      await delMany(keysToDelete, outboxStore);
+      flushed = keysToDelete.length;
     }
 
     backoffMs = 1000;
-    const rest = await listOutboxOps();
-    await notify();
-    if (rest.length > 0 && flushed > 0) {
+    const remaining = await countOutboxOps();
+    for (const fn of listeners) fn(remaining);
+    if (remaining > 0 && flushed > 0) {
       scheduleFlush(200);
     }
-    return { flushed, remaining: rest.length, ok: rest.length === 0 };
+    return { flushed, remaining, ok: remaining === 0 };
   } catch {
     scheduleFlush(backoffMs);
     backoffMs = Math.min(60_000, backoffMs * 2);
-    const rest = await listOutboxOps();
-    return { flushed, remaining: rest.length, ok: false };
+    const remaining = await countOutboxOps();
+    return { flushed, remaining, ok: false };
+  }
+}
+
+export async function flushOutbox(): Promise<{ flushed: number; remaining: number; ok: boolean }> {
+  if (!outboxStore) {
+    return { flushed: 0, remaining: 0, ok: true };
+  }
+  if (inFlightFlush) {
+    const prev = await inFlightFlush;
+    const remaining = await countOutboxOps();
+    if (remaining === 0 || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      return { ...prev, remaining, ok: remaining === 0 && prev.ok };
+    }
+    return flushOutbox();
+  }
+
+  const promise = runSingleFlush();
+  inFlightFlush = promise;
+  try {
+    return await promise;
   } finally {
-    flushing = false;
+    if (inFlightFlush === promise) {
+      inFlightFlush = null;
+    }
   }
 }
 

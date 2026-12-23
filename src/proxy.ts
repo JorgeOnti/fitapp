@@ -9,6 +9,16 @@ function isPublicPath(pathname: string): boolean {
 }
 
 export async function proxy(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  if (
+    pathname === '/offline' ||
+    pathname.startsWith('/offline/') ||
+    pathname === '/api/cron/survey-reminder' ||
+    pathname.startsWith('/api/cron/survey-reminder/')
+  ) {
+    return NextResponse.next({ request });
+  }
+
   let response = NextResponse.next({ request });
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -36,7 +46,6 @@ export async function proxy(request: NextRequest) {
 
   const { data } = await supabase.auth.getClaims();
   const isAuthenticated = Boolean(data?.claims?.sub);
-  const { pathname } = request.nextUrl;
 
   if (!isAuthenticated && !isPublicPath(pathname)) {
     const loginUrl = request.nextUrl.clone();

@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { AppBottomSlot } from '@/components/AppShell';
 import { BigButton } from '@/components/ui/BigButton';
 import { BottomSheet } from '@/components/ui/BottomSheet';
@@ -83,6 +83,244 @@ type CardioIntensity = LocalCardioEntry['intensity'];
 function setDone(s: LocalSetState) {
   return s.completed;
 }
+
+const EMPTY_DRAFTS: Record<string, string> = {};
+
+function shallowEqualDrafts(a: Record<string, string>, b: Record<string, string>): boolean {
+  if (a === b) return true;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const k of aKeys) {
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
+interface WorkoutExerciseCardProps {
+  ex: LocalExerciseState;
+  viewerUnit: 'kg' | 'lb';
+  isJustFinished: boolean;
+  justCompletedSetId: string | null;
+  drafts: Record<string, string>;
+  handlersRef: MutableRefObject<ExerciseCardHandlers>;
+}
+
+function areExerciseCardPropsEqual(
+  prev: WorkoutExerciseCardProps,
+  next: WorkoutExerciseCardProps
+): boolean {
+  return (
+    prev.ex === next.ex &&
+    prev.viewerUnit === next.viewerUnit &&
+    prev.isJustFinished === next.isJustFinished &&
+    prev.justCompletedSetId === next.justCompletedSetId &&
+    prev.handlersRef === next.handlersRef &&
+    shallowEqualDrafts(prev.drafts, next.drafts)
+  );
+}
+
+interface ExerciseCardHandlers {
+  applySuggested: (ex: LocalExerciseState) => void;
+  openExMenu: (exId: string) => void;
+  openSetMenu: (exId: string, setId: string) => void;
+  stepValue: (ex: LocalExerciseState, s: LocalSetState, field: 'weight' | 'reps', dir: -1 | 1) => void;
+  onTypeNumber: (ex: LocalExerciseState, s: LocalSetState, field: 'w' | 'r', raw: string) => void;
+  clearDraft: (setId: string, field: 'w' | 'r') => void;
+  toggleCompleteSet: (ex: LocalExerciseState, s: LocalSetState) => void;
+  addSet: (ex: LocalExerciseState) => void;
+  addWarmupSets: (ex: LocalExerciseState) => void;
+}
+
+const WorkoutExerciseCard = memo(function WorkoutExerciseCard({
+  ex,
+  viewerUnit,
+  isJustFinished,
+  justCompletedSetId,
+  drafts,
+  handlersRef,
+}: WorkoutExerciseCardProps) {
+  let workNumber = 0;
+  const hasWarmups = ex.sets.some((s) => s.isWarmup);
+  const workSets = ex.sets.filter((s) => !s.isWarmup);
+  const exAllDone = workSets.length > 0 && workSets.every((s) => s.completed);
+
+  return (
+    <section
+      className={`rounded-[20px] bg-[var(--surface)] border p-4 space-y-3 transition-colors duration-200 ${
+        exAllDone ? 'border-[var(--success)]/50' : 'border-[var(--border)]'
+      } ${isJustFinished ? 'animate-set-flash' : ''}`}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="text-base font-bold font-heading">{ex.name}</h2>
+            {exAllDone ? (
+              <span className="rounded-full bg-[var(--success)]/15 border border-[var(--success)]/40 px-2 py-0.5 text-[11px] font-bold text-[var(--success)] animate-card-rise">
+                ✓ Listo
+              </span>
+            ) : null}
+          </div>
+          <p className="text-xs text-[var(--text-muted)] tabular-nums">
+            {ex.plannedSets} × {ex.repsMin}-{ex.repsMax}
+            {ex.loadType === 'tiempo' ? ' s' : ''} · descanso {ex.restSeconds} s
+          </p>
+          {ex.lastSummary ? (
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">
+              ↺ Última vez: <span className="font-semibold text-[var(--text)]">{ex.lastSummary}</span>
+            </p>
+          ) : null}
+          {ex.suggestedWeight != null && ex.progressionHint && ex.progressionHint !== 'mantener' ? (
+            <button
+              type="button"
+              onClick={() => handlersRef.current.applySuggested(ex)}
+              className="mt-1 min-h-[32px] text-xs font-bold text-[var(--accent)] cursor-pointer text-left"
+            >
+              ↗ Hoy puedes subir a {fmtNum(ex.suggestedWeight)} {viewerUnit} ({ex.progressionHint}) · Usar
+            </button>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          aria-label={`Opciones de ${ex.name}`}
+          onClick={() => handlersRef.current.openExMenu(ex.id)}
+          className="min-w-[44px] min-h-[44px] rounded-full bg-[var(--surface-2)] text-[var(--text-muted)] inline-flex items-center justify-center cursor-pointer shrink-0"
+        >
+          <MoreVertical className="w-4 h-4" aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className="space-y-2">
+        {ex.sets.map((s) => {
+          const label = s.isWarmup ? 'W' : String(++workNumber);
+          const isTime = ex.loadType === 'tiempo';
+          const wDraft = drafts[`${s.id}:w`];
+          const rDraft = drafts[`${s.id}:r`];
+          const wValue = wDraft ?? (s.weightInput !== null ? fmtNum(s.weightInput) : '');
+          const rRaw = isTime ? s.seconds : s.reps;
+          const rValue = rDraft ?? (rRaw !== null ? String(rRaw) : '');
+          const wGhost = s.ghostWeight !== null ? fmtNum(s.ghostWeight) : '0';
+          const rGhost = String((isTime ? s.ghostSeconds : s.ghostReps) ?? 0);
+          return (
+            <div
+              key={s.id}
+              className={`rounded-2xl border p-2 flex items-center gap-1.5 transition-colors duration-200 ${
+                s.completed
+                  ? 'bg-[var(--success)]/12 border-[var(--success)]/40'
+                  : s.isWarmup
+                    ? 'bg-[var(--warning)]/10 border-[var(--warning)]/30'
+                    : 'bg-[var(--surface-2)] border-[var(--border)]'
+              } ${justCompletedSetId === s.id ? 'animate-set-flash' : ''}`}
+            >
+              <button
+                type="button"
+                aria-label={s.isWarmup ? 'Opciones de la serie de calentamiento' : `Opciones de la serie ${label}`}
+                onClick={() => handlersRef.current.openSetMenu(ex.id, s.id)}
+                className={`min-w-[36px] min-h-[44px] rounded-xl text-xs font-bold tabular-nums cursor-pointer ${
+                  s.isWarmup ? 'bg-[var(--warning)] text-[#0F1115]' : 'bg-[var(--surface)] text-[var(--text-muted)]'
+                }`}
+              >
+                {label}
+              </button>
+
+              {!isTime ? (
+                <div className="flex-1 min-w-0 flex items-center justify-center gap-0.5 bg-[var(--surface)] rounded-xl px-1 py-0.5">
+                  <button
+                    type="button"
+                    aria-label="Bajar peso"
+                    onClick={() => handlersRef.current.stepValue(ex, s, 'weight', -1)}
+                    className="min-w-[28px] min-h-[40px] rounded-lg text-sm font-bold text-[var(--text-muted)] cursor-pointer"
+                  >
+                    −
+                  </button>
+                  <input
+                    aria-label={`Peso serie ${label} (${viewerUnit})`}
+                    inputMode="decimal"
+                    value={wValue}
+                    placeholder={wGhost}
+                    onChange={(e) => handlersRef.current.onTypeNumber(ex, s, 'w', e.target.value)}
+                    onBlur={() => handlersRef.current.clearDraft(s.id, 'w')}
+                    onFocus={(e) => e.target.select()}
+                    className="w-full min-w-0 max-w-[56px] min-h-[40px] bg-transparent text-center text-sm font-bold tabular-nums text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none"
+                  />
+                  <span className="text-[10px] text-[var(--text-muted)]">{viewerUnit}</span>
+                  <button
+                    type="button"
+                    aria-label="Subir peso"
+                    onClick={() => handlersRef.current.stepValue(ex, s, 'weight', 1)}
+                    className="min-w-[28px] min-h-[40px] rounded-lg text-sm font-bold text-[var(--text-muted)] cursor-pointer"
+                  >
+                    +
+                  </button>
+                </div>
+              ) : null}
+
+              <div className="flex-1 min-w-0 flex items-center justify-center gap-0.5 bg-[var(--surface)] rounded-xl px-1 py-0.5">
+                <button
+                  type="button"
+                  aria-label={isTime ? 'Bajar segundos' : 'Bajar repeticiones'}
+                  onClick={() => handlersRef.current.stepValue(ex, s, 'reps', -1)}
+                  className="min-w-[28px] min-h-[40px] rounded-lg text-sm font-bold text-[var(--text-muted)] cursor-pointer"
+                >
+                  −
+                </button>
+                <input
+                  aria-label={isTime ? `Segundos serie ${label}` : `Repeticiones serie ${label}`}
+                  inputMode="numeric"
+                  value={rValue}
+                  placeholder={rGhost}
+                  onChange={(e) => handlersRef.current.onTypeNumber(ex, s, 'r', e.target.value)}
+                  onBlur={() => handlersRef.current.clearDraft(s.id, 'r')}
+                  onFocus={(e) => e.target.select()}
+                  className="w-full min-w-0 max-w-[44px] min-h-[40px] bg-transparent text-center text-sm font-bold tabular-nums text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none"
+                />
+                <span className="text-[10px] text-[var(--text-muted)]">{isTime ? 's' : 'r'}</span>
+                <button
+                  type="button"
+                  aria-label={isTime ? 'Subir segundos' : 'Subir repeticiones'}
+                  onClick={() => handlersRef.current.stepValue(ex, s, 'reps', 1)}
+                  className="min-w-[28px] min-h-[40px] rounded-lg text-sm font-bold text-[var(--text-muted)] cursor-pointer"
+                >
+                  +
+                </button>
+              </div>
+
+              <button
+                type="button"
+                data-testid={`complete-set-${ex.position}-${s.setIndex}`}
+                aria-label={`Completar serie ${label} de ${ex.name}`}
+                aria-pressed={s.completed}
+                onClick={() => handlersRef.current.toggleCompleteSet(ex, s)}
+                className={`min-w-[48px] min-h-[48px] w-[48px] h-[48px] rounded-xl inline-flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer ${
+                  s.completed ? 'bg-[var(--success)] text-[#0F1115]' : 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                }`}
+              >
+                <Check
+                  className={`w-5 h-5 ${justCompletedSetId === s.id ? 'animate-check-pop' : ''}`}
+                  strokeWidth={3}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <Chip onClick={() => handlersRef.current.addSet(ex)} showCheck={false}>
+          <Copy className="w-4 h-4 inline mr-1" aria-hidden="true" />
+          Duplicar serie
+        </Chip>
+        {ex.loadType === 'ext' && !hasWarmups && !ex.sets.some(setDone) ? (
+          <Chip onClick={() => handlersRef.current.addWarmupSets(ex)} showCheck={false}>
+            <Flame className="w-4 h-4 inline mr-1" aria-hidden="true" />
+            Series de calentamiento
+          </Chip>
+        ) : null}
+      </div>
+    </section>
+  );
+}, areExerciseCardPropsEqual);
 
 export function WorkoutLoggerClient({
   view,
@@ -664,14 +902,49 @@ export function WorkoutLoggerClient({
   }
 
   // ---------- Derivados para la UI ----------
+  const handlersRef = useRef<ExerciseCardHandlers>({
+    applySuggested: () => {},
+    openExMenu: () => {},
+    openSetMenu: () => {},
+    stepValue: () => {},
+    onTypeNumber: () => {},
+    clearDraft: () => {},
+    toggleCompleteSet: () => {},
+    addSet: () => {},
+    addWarmupSets: () => {},
+  });
+  // Siempre mantener las referencias más recientes para evitar re-renderizar tarjetas memoizadas en cada tick del reloj.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    handlersRef.current = {
+      applySuggested,
+      openExMenu: setExMenuId,
+      openSetMenu: (exId, setId) => setSetMenu({ exId, setId }),
+      stepValue,
+      onTypeNumber,
+      clearDraft,
+      toggleCompleteSet,
+      addSet,
+      addWarmupSets,
+    };
+  });
+
+  const hasDraftKeys = Object.keys(drafts).length > 0;
   const sheetTarget = exSheet?.mode === 'swap' ? session.exercises.find((e) => e.id === exSheet.exId) ?? null : null;
   const targetMuscle = sheetTarget ? catalog.find((c) => c.id === sheetTarget.exerciseId)?.primary_muscle ?? null : null;
-  const filteredCatalog = catalog
-    .filter((e) => e.name.toLowerCase().includes(search.trim().toLowerCase()))
-    .filter((e) => !sheetTarget || e.id !== sheetTarget.exerciseId)
-    .sort((a, b) =>
-      targetMuscle ? Number(b.primary_muscle === targetMuscle) - Number(a.primary_muscle === targetMuscle) : 0
-    );
+  const isSheetOpen = exSheet !== null;
+  const filteredCatalog = useMemo(() => {
+    if (!isSheetOpen) return [];
+    const target = exSheet?.mode === 'swap' ? session.exercises.find((e) => e.id === exSheet.exId) ?? null : null;
+    const muscle = target ? catalog.find((c) => c.id === target.exerciseId)?.primary_muscle ?? null : null;
+    const q = search.trim().toLowerCase();
+    return catalog
+      .filter((e) => e.name.toLowerCase().includes(q))
+      .filter((e) => !target || e.id !== target.exerciseId)
+      .sort((a, b) =>
+        muscle ? Number(b.primary_muscle === muscle) - Number(a.primary_muscle === muscle) : 0
+      );
+  }, [isSheetOpen, exSheet, session.exercises, catalog, search]);
   const menuEx = exMenuId ? session.exercises.find((e) => e.id === exMenuId) ?? null : null;
   const menuSetEx = setMenu ? session.exercises.find((e) => e.id === setMenu.exId) ?? null : null;
   const menuSet = setMenu && menuSetEx ? menuSetEx.sets.find((s) => s.id === setMenu.setId) ?? null : null;
@@ -806,185 +1079,32 @@ export function WorkoutLoggerClient({
 
       <div className="space-y-4">
         {session.exercises.map((ex) => {
-          let workNumber = 0;
-          const hasWarmups = ex.sets.some((s) => s.isWarmup);
-          const workSets = ex.sets.filter((s) => !s.isWarmup);
-          const exAllDone = workSets.length > 0 && workSets.every((s) => s.completed);
+          let exDrafts = EMPTY_DRAFTS;
+          if (hasDraftKeys) {
+            for (const s of ex.sets) {
+              const wk = `${s.id}:w`;
+              const rk = `${s.id}:r`;
+              if (wk in drafts || rk in drafts) {
+                if (exDrafts === EMPTY_DRAFTS) exDrafts = {};
+                if (wk in drafts) exDrafts[wk] = drafts[wk]!;
+                if (rk in drafts) exDrafts[rk] = drafts[rk]!;
+              }
+            }
+          }
+          const completedSetIdForEx =
+            justCompletedSetId && ex.sets.some((s) => s.id === justCompletedSetId)
+              ? justCompletedSetId
+              : null;
           return (
-            <section
+            <WorkoutExerciseCard
               key={ex.id}
-              className={`rounded-[20px] bg-[var(--surface)] border p-4 space-y-3 transition-colors duration-200 ${
-                exAllDone ? 'border-[var(--success)]/50' : 'border-[var(--border)]'
-              } ${justFinishedExId === ex.id ? 'animate-set-flash' : ''}`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-base font-bold font-heading">{ex.name}</h2>
-                    {exAllDone ? (
-                      <span className="rounded-full bg-[var(--success)]/15 border border-[var(--success)]/40 px-2 py-0.5 text-[11px] font-bold text-[var(--success)] animate-card-rise">
-                        ✓ Listo
-                      </span>
-                    ) : null}
-                  </div>
-                  <p className="text-xs text-[var(--text-muted)] tabular-nums">
-                    {ex.plannedSets} × {ex.repsMin}-{ex.repsMax}
-                    {ex.loadType === 'tiempo' ? ' s' : ''} · descanso {ex.restSeconds} s
-                  </p>
-                  {ex.lastSummary ? (
-                    <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                      ↺ Última vez: <span className="font-semibold text-[var(--text)]">{ex.lastSummary}</span>
-                    </p>
-                  ) : null}
-                  {ex.suggestedWeight != null && ex.progressionHint && ex.progressionHint !== 'mantener' ? (
-                    <button
-                      type="button"
-                      onClick={() => applySuggested(ex)}
-                      className="mt-1 min-h-[32px] text-xs font-bold text-[var(--accent)] cursor-pointer text-left"
-                    >
-                      ↗ Hoy puedes subir a {fmtNum(ex.suggestedWeight)} {session.viewerUnit} ({ex.progressionHint}) · Usar
-                    </button>
-                  ) : null}
-                </div>
-                <button
-                  type="button"
-                  aria-label={`Opciones de ${ex.name}`}
-                  onClick={() => setExMenuId(ex.id)}
-                  className="min-w-[44px] min-h-[44px] rounded-full bg-[var(--surface-2)] text-[var(--text-muted)] inline-flex items-center justify-center cursor-pointer shrink-0"
-                >
-                  <MoreVertical className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
-
-              <div className="space-y-2">
-                {ex.sets.map((s) => {
-                  const label = s.isWarmup ? 'W' : String(++workNumber);
-                  const isTime = ex.loadType === 'tiempo';
-                  const wDraft = drafts[`${s.id}:w`];
-                  const rDraft = drafts[`${s.id}:r`];
-                  const wValue = wDraft ?? (s.weightInput !== null ? fmtNum(s.weightInput) : '');
-                  const rRaw = isTime ? s.seconds : s.reps;
-                  const rValue = rDraft ?? (rRaw !== null ? String(rRaw) : '');
-                  const wGhost = s.ghostWeight !== null ? fmtNum(s.ghostWeight) : '0';
-                  const rGhost = String((isTime ? s.ghostSeconds : s.ghostReps) ?? 0);
-                  return (
-                    <div
-                      key={s.id}
-                      className={`rounded-2xl border p-2 flex items-center gap-1.5 transition-colors duration-200 ${
-                        s.completed
-                          ? 'bg-[var(--success)]/12 border-[var(--success)]/40'
-                          : s.isWarmup
-                            ? 'bg-[var(--warning)]/10 border-[var(--warning)]/30'
-                            : 'bg-[var(--surface-2)] border-[var(--border)]'
-                      } ${justCompletedSetId === s.id ? 'animate-set-flash' : ''}`}
-                    >
-                      <button
-                        type="button"
-                        aria-label={s.isWarmup ? 'Opciones de la serie de calentamiento' : `Opciones de la serie ${label}`}
-                        onClick={() => setSetMenu({ exId: ex.id, setId: s.id })}
-                        className={`min-w-[36px] min-h-[44px] rounded-xl text-xs font-bold tabular-nums cursor-pointer ${
-                          s.isWarmup ? 'bg-[var(--warning)] text-[#0F1115]' : 'bg-[var(--surface)] text-[var(--text-muted)]'
-                        }`}
-                      >
-                        {label}
-                      </button>
-
-                      {!isTime ? (
-                        <div className="flex-1 min-w-0 flex items-center justify-center gap-0.5 bg-[var(--surface)] rounded-xl px-1 py-0.5">
-                          <button
-                            type="button"
-                            aria-label="Bajar peso"
-                            onClick={() => stepValue(ex, s, 'weight', -1)}
-                            className="min-w-[28px] min-h-[40px] rounded-lg text-sm font-bold text-[var(--text-muted)] cursor-pointer"
-                          >
-                            −
-                          </button>
-                          <input
-                            aria-label={`Peso serie ${label} (${session.viewerUnit})`}
-                            inputMode="decimal"
-                            value={wValue}
-                            placeholder={wGhost}
-                            onChange={(e) => onTypeNumber(ex, s, 'w', e.target.value)}
-                            onBlur={() => clearDraft(s.id, 'w')}
-                            onFocus={(e) => e.target.select()}
-                            className="w-full min-w-0 max-w-[56px] min-h-[40px] bg-transparent text-center text-sm font-bold tabular-nums text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none"
-                          />
-                          <span className="text-[10px] text-[var(--text-muted)]">{session.viewerUnit}</span>
-                          <button
-                            type="button"
-                            aria-label="Subir peso"
-                            onClick={() => stepValue(ex, s, 'weight', 1)}
-                            className="min-w-[28px] min-h-[40px] rounded-lg text-sm font-bold text-[var(--text-muted)] cursor-pointer"
-                          >
-                            +
-                          </button>
-                        </div>
-                      ) : null}
-
-                      <div className="flex-1 min-w-0 flex items-center justify-center gap-0.5 bg-[var(--surface)] rounded-xl px-1 py-0.5">
-                        <button
-                          type="button"
-                          aria-label={isTime ? 'Bajar segundos' : 'Bajar repeticiones'}
-                          onClick={() => stepValue(ex, s, 'reps', -1)}
-                          className="min-w-[28px] min-h-[40px] rounded-lg text-sm font-bold text-[var(--text-muted)] cursor-pointer"
-                        >
-                          −
-                        </button>
-                        <input
-                          aria-label={isTime ? `Segundos serie ${label}` : `Repeticiones serie ${label}`}
-                          inputMode="numeric"
-                          value={rValue}
-                          placeholder={rGhost}
-                          onChange={(e) => onTypeNumber(ex, s, 'r', e.target.value)}
-                          onBlur={() => clearDraft(s.id, 'r')}
-                          onFocus={(e) => e.target.select()}
-                          className="w-full min-w-0 max-w-[44px] min-h-[40px] bg-transparent text-center text-sm font-bold tabular-nums text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none"
-                        />
-                        <span className="text-[10px] text-[var(--text-muted)]">{isTime ? 's' : 'r'}</span>
-                        <button
-                          type="button"
-                          aria-label={isTime ? 'Subir segundos' : 'Subir repeticiones'}
-                          onClick={() => stepValue(ex, s, 'reps', 1)}
-                          className="min-w-[28px] min-h-[40px] rounded-lg text-sm font-bold text-[var(--text-muted)] cursor-pointer"
-                        >
-                          +
-                        </button>
-                      </div>
-
-                      <button
-                        type="button"
-                        data-testid={`complete-set-${ex.position}-${s.setIndex}`}
-                        aria-label={`Completar serie ${label} de ${ex.name}`}
-                        aria-pressed={s.completed}
-                        onClick={() => toggleCompleteSet(ex, s)}
-                        className={`min-w-[48px] min-h-[48px] w-[48px] h-[48px] rounded-xl inline-flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer ${
-                          s.completed ? 'bg-[var(--success)] text-[#0F1115]' : 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                        }`}
-                      >
-                        <Check
-                          className={`w-5 h-5 ${justCompletedSetId === s.id ? 'animate-check-pop' : ''}`}
-                          strokeWidth={3}
-                          aria-hidden="true"
-                        />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <Chip onClick={() => addSet(ex)} showCheck={false}>
-                  <Copy className="w-4 h-4 inline mr-1" aria-hidden="true" />
-                  Duplicar serie
-                </Chip>
-                {ex.loadType === 'ext' && !hasWarmups && !ex.sets.some(setDone) ? (
-                  <Chip onClick={() => addWarmupSets(ex)} showCheck={false}>
-                    <Flame className="w-4 h-4 inline mr-1" aria-hidden="true" />
-                    Series de calentamiento
-                  </Chip>
-                ) : null}
-              </div>
-            </section>
+              ex={ex}
+              viewerUnit={session.viewerUnit}
+              isJustFinished={justFinishedExId === ex.id}
+              justCompletedSetId={completedSetIdForEx}
+              drafts={exDrafts}
+              handlersRef={handlersRef}
+            />
           );
         })}
       </div>

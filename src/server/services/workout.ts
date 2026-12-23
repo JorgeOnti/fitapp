@@ -165,6 +165,7 @@ export async function startSessionService(
   );
   const lpMap = new Map(lastPerf.map((l) => [l.exerciseId, l.sets]));
 
+  ctx.revalidate('/(app)');
   ctx.revalidate('/');
   return ok({
     sessionId,
@@ -205,7 +206,7 @@ async function computeExerciseHistory(
 
   const { data: rows } = await ctx.supabase
     .from('session_exercises')
-    .select('id, session_id, exercise_id, workout_sessions!inner(status)')
+    .select('id, session_id, exercise_id, workout_sessions!inner(status), sets(weight_kg, reps, seconds, is_warmup)')
     .eq('user_id', userId)
     .in('exercise_id', [...exerciseIds])
     .neq('session_id', excludeSessionId)
@@ -213,31 +214,20 @@ async function computeExerciseHistory(
 
   if (!rows || rows.length === 0) return result;
 
-  const seIds = rows.map((r) => r.id);
-  const exBySe = new Map(rows.map((r) => [r.id, r.exercise_id]));
-  const { data: pastSets } = await ctx.supabase
-    .from('sets')
-    .select('session_exercise_id, weight_kg, reps, seconds, is_warmup')
-    .eq('user_id', userId)
-    .in('session_exercise_id', seIds)
-    .eq('is_warmup', false);
-
-  const grouped = new Map<string, SetRecord[]>();
-  for (const s of pastSets ?? []) {
-    const arr = grouped.get(s.session_exercise_id) ?? [];
-    arr.push({
-      setIndex: 1,
-      weightKg: s.weight_kg !== null ? Number(s.weight_kg) : null,
-      reps: s.reps,
-      seconds: s.seconds,
-      isWarmup: s.is_warmup,
-    });
-    grouped.set(s.session_exercise_id, arr);
-  }
-
-  for (const [seId, sets] of grouped) {
+  for (const row of rows) {
+    const sets: SetRecord[] = [];
+    for (const s of row.sets ?? []) {
+      if (s.is_warmup) continue;
+      sets.push({
+        setIndex: 1,
+        weightKg: s.weight_kg !== null ? Number(s.weight_kg) : null,
+        reps: s.reps,
+        seconds: s.seconds,
+        isWarmup: s.is_warmup,
+      });
+    }
     if (sets.length === 0) continue;
-    const exId = exBySe.get(seId)!;
+    const exId = row.exercise_id;
     const lt = loadTypeById.get(exId) ?? 'ext';
     const stats = result.get(exId)!;
     stats.hasHistory = true;
@@ -285,15 +275,13 @@ export async function finalizeOrRecomputeSession(
     emitFeedAndPush: boolean;
   }
 ): Promise<ActionResult<SessionSummaryResult>> {
-  const { data: session } = await ctx.supabase
-    .from('workout_sessions')
-    .select('*')
-    .eq('id', sessionId)
-    .eq('user_id', auth.userId)
-    .single();
-  if (!session) return fail('NOT_FOUND', 'Sesión no encontrada.');
-
-  const [seRes, setsRes, cardioRes, catalog, bodyWeightKg] = await Promise.all([
+  const [sessRes, seRes, setsRes, cardioRes, catalog] = await Promise.all([
+    ctx.supabase
+      .from('workout_sessions')
+      .select('*')
+      .eq('id', sessionId)
+      .eq('user_id', auth.userId)
+      .maybeSingle(),
     ctx.supabase
       .from('session_exercises')
       .select('*')
@@ -306,8 +294,10 @@ export async function finalizeOrRecomputeSession(
       .order('set_index', { ascending: true }),
     ctx.supabase.from('cardio_logs').select('minutes').eq('session_id', sessionId),
     loadCustomCatalog(ctx, auth.userId),
-    loadOwnBodyWeightKg(ctx, auth.userId, session.date),
   ]);
+
+  const session = sessRes.data;
+  if (!session) return fail('NOT_FOUND', 'Sesión no encontrada.');
 
   const seRows = seRes.data ?? [];
   const loadTypeMap = new Map<string, 'ext' | 'corp' | 'liga' | 'tiempo'>();
@@ -315,13 +305,16 @@ export async function finalizeOrRecomputeSession(
     loadTypeMap.set(se.exercise_id, catalog.allExercises.get(se.exercise_id)?.loadType ?? 'ext');
   }
 
-  const historyMap = await computeExerciseHistory(
-    ctx,
-    auth.userId,
-    seRows.map((s) => s.exercise_id),
-    loadTypeMap,
-    sessionId
-  );
+  const [historyMap, bodyWeightKg] = await Promise.all([
+    computeExerciseHistory(
+      ctx,
+      auth.userId,
+      seRows.map((s) => s.exercise_id),
+      loadTypeMap,
+      sessionId
+    ),
+    loadOwnBodyWeightKg(ctx, auth.userId, session.date),
+  ]);
 
   const setsBySe = new Map<string, SetRecord[]>();
   for (const s of setsRes.data ?? []) {
@@ -380,45 +373,48 @@ export async function finalizeOrRecomputeSession(
     .eq('user_id', auth.userId);
   if (updErr) return fail('INTERNAL', 'No pudimos guardar el resumen del entreno.');
 
-  // Recalcular PRs de la sesión de forma limpia.
-  await ctx.supabase.from('personal_records').delete().eq('session_id', sessionId).eq('user_id', auth.userId);
-  if (summary.prs.length > 0) {
-    await ctx.supabase.from('personal_records').insert(
-      summary.prs.map((pr) => ({
-        user_id: auth.userId,
-        exercise_id: pr.exerciseId,
-        session_id: sessionId,
-        set_id: pr.setId,
-        kind: pr.kind,
-        value: pr.value,
-        achieved_at: endedAt.toISOString(),
-      }))
-    );
-  }
-
-  // Devolver comodín del día si ahora hay ≥ 1 serie de trabajo.
-  if (summary.workSetsCount >= 1) {
-    await ctx.supabase
-      .from('wildcards')
-      .delete()
-      .eq('user_id', auth.userId)
-      .eq('date', session.date);
-  }
+  // Recalcular PRs, devolver comodín y emitir feed en paralelo.
+  await Promise.all([
+    (async () => {
+      await ctx.supabase.from('personal_records').delete().eq('session_id', sessionId).eq('user_id', auth.userId);
+      if (summary.prs.length > 0) {
+        await ctx.supabase.from('personal_records').insert(
+          summary.prs.map((pr) => ({
+            user_id: auth.userId,
+            exercise_id: pr.exerciseId,
+            session_id: sessionId,
+            set_id: pr.setId,
+            kind: pr.kind,
+            value: pr.value,
+            achieved_at: endedAt.toISOString(),
+          }))
+        );
+      }
+    })(),
+    summary.workSetsCount >= 1
+      ? ctx.supabase
+          .from('wildcards')
+          .delete()
+          .eq('user_id', auth.userId)
+          .eq('date', session.date)
+      : Promise.resolve(),
+    options.emitFeedAndPush
+      ? insertFeedEvent(ctx, auth.couple.id, auth.userId, 'session_completed', sessionId, {
+          title: session.title,
+          active_minutes: activeMinutes,
+          kcal: computedKcal !== null ? roundKcal(computedKcal) : null,
+          volume_kg: summary.volumeKg,
+          pr_count: summary.prs.length,
+          is_light: session.is_light,
+          auto_closed: options.status === 'auto_closed',
+          has_photo: Boolean(session.photo_path),
+        })
+      : Promise.resolve(),
+  ]);
 
   let myStreak: number | undefined;
   let sharedStreak: number | undefined;
   if (options.emitFeedAndPush) {
-    await insertFeedEvent(ctx, auth.couple.id, auth.userId, 'session_completed', sessionId, {
-      title: session.title,
-      active_minutes: activeMinutes,
-      kcal: computedKcal !== null ? roundKcal(computedKcal) : null,
-      volume_kg: summary.volumeKg,
-      pr_count: summary.prs.length,
-      is_light: session.is_light,
-      auto_closed: options.status === 'auto_closed',
-      has_photo: Boolean(session.photo_path),
-    });
-
     if (auth.partner && options.status === 'completed') {
       const partnerId = auth.partner.id;
       const myName = auth.profile.display_name;
@@ -443,6 +439,7 @@ export async function finalizeOrRecomputeSession(
     sharedStreak = evaluated.sharedStreak;
   }
 
+  ctx.revalidate('/(app)');
   ctx.revalidate('/');
   ctx.revalidate('/progreso');
   ctx.revalidate('/pareja');

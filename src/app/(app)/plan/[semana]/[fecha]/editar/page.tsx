@@ -4,6 +4,7 @@ import { localDate } from '@/domain/dates';
 import { requireUser } from '@/server/auth';
 import { getDefaultServerContext } from '@/server/context';
 import { getWeekPlan } from '@/server/queries/plan';
+import { loadExercisesCatalogRows } from '@/server/services/helpers';
 
 export default async function EditDayPage({
   params,
@@ -16,9 +17,9 @@ export default async function EditDayPage({
   const auth = authRes.data;
   const { semana, fecha } = await params;
 
-  const [planView, catalogRes, favRes] = await Promise.all([
+  const [planView, catalog, favRes] = await Promise.all([
     getWeekPlan(semana, auth.userId, ctx),
-    ctx.supabase.from('exercises').select('*').order('name'),
+    loadExercisesCatalogRows(ctx),
     ctx.supabase.from('favorites').select('exercise_id').eq('user_id', auth.userId),
   ]);
 
@@ -34,7 +35,7 @@ export default async function EditDayPage({
     <DayEditorClient
       weekStart={semana}
       day={day}
-      catalog={catalogRes.data ?? []}
+      catalog={catalog}
       initialFavorites={(favRes.data ?? []).map((f) => f.exercise_id)}
       movableDates={movableDates}
     />

@@ -29,6 +29,7 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
   const router = useRouter();
   const { showToast } = useToast();
   const [quickOpen, setQuickOpen] = useState(false);
+  const [optimisticNav, setOptimisticNav] = useState<{ from: string; to: string } | null>(null);
   const [bottomSlotEl, setBottomSlotEl] = useState<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -94,13 +95,14 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
     }
   }
 
+  const effectivePath = optimisticNav?.from === pathname ? optimisticNav.to : pathname;
   const navItems = [
-    { href: '/', label: 'Hoy', icon: Home, active: pathname === '/' },
-    { href: '/plan', label: 'Plan', icon: Calendar, active: pathname.startsWith('/plan') || pathname.startsWith('/encuesta') },
+    { href: '/', label: 'Hoy', icon: Home, active: effectivePath === '/' },
+    { href: '/plan', label: 'Plan', icon: Calendar, active: effectivePath.startsWith('/plan') || effectivePath.startsWith('/encuesta') },
   ];
   const rightItems = [
-    { href: '/progreso', label: 'Progreso', icon: BarChart3, active: pathname.startsWith('/progreso') },
-    { href: '/pareja', label: 'Pareja', icon: Heart, active: pathname.startsWith('/pareja') },
+    { href: '/progreso', label: 'Progreso', icon: BarChart3, active: effectivePath.startsWith('/progreso') },
+    { href: '/pareja', label: 'Pareja', icon: Heart, active: effectivePath.startsWith('/pareja') },
   ];
 
   return (
@@ -134,6 +136,10 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
                 <Link
                   key={item.href}
                   href={item.href}
+                  prefetch={true}
+                  onClick={() => {
+                    if (pathname !== item.href) setOptimisticNav({ from: pathname, to: item.href });
+                  }}
                   className={`min-h-[56px] flex flex-col items-center justify-center gap-0.5 text-xs transition-colors ${
                     item.active ? 'text-[var(--accent)] font-bold' : 'text-[var(--text-muted)] font-medium'
                   }`}
@@ -161,6 +167,10 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
                 <Link
                   key={item.href}
                   href={item.href}
+                  prefetch={true}
+                  onClick={() => {
+                    if (pathname !== item.href) setOptimisticNav({ from: pathname, to: item.href });
+                  }}
                   className={`min-h-[56px] flex flex-col items-center justify-center gap-0.5 text-xs transition-colors ${
                     item.active ? 'text-[var(--accent)] font-bold' : 'text-[var(--text-muted)] font-medium'
                   }`}
@@ -186,6 +196,7 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
           </button>
           <Link
             href="/registrar/deporte"
+            prefetch={true}
             onClick={() => setQuickOpen(false)}
             className="min-h-[56px] w-full rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 flex items-center gap-3 font-semibold"
           >
@@ -194,6 +205,7 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
           </Link>
           <Link
             href={activeSession ? `/entreno/${activeSession.id}` : '/registrar/cardio'}
+            prefetch={true}
             onClick={() => setQuickOpen(false)}
             className="min-h-[56px] w-full rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 flex items-center gap-3 font-semibold"
           >
@@ -202,6 +214,7 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
           </Link>
           <Link
             href="/registrar/peso"
+            prefetch={true}
             onClick={() => setQuickOpen(false)}
             className="min-h-[56px] w-full rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 flex items-center gap-3 font-semibold"
           >

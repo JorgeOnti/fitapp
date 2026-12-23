@@ -41,7 +41,6 @@ export function WeightLogClient({
     if (res.ok) {
       showToast({ message: `Peso guardado: ${formatWeight(res.data.weightKg, unit)}` });
       router.push('/');
-      router.refresh();
     } else {
       showToast({ message: res.error.message });
     }

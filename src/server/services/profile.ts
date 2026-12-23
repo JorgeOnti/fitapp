@@ -91,30 +91,32 @@ export async function completeOnboardingService(
     return fail('INTERNAL', 'No pudimos guardar tu perfil.');
   }
 
-  await ctx.supabase
-    .from('privacy_settings')
-    .update({
-      share_body: d.privacy.shareBody,
-      share_food: d.privacy.shareFood,
-      share_health_notes: d.privacy.shareHealthNotes,
-      share_wellbeing: d.privacy.shareWellbeing,
-    })
-    .eq('user_id', auth.data.userId);
+  const today = d.weightValue && d.weightValue > 0 ? localDate(ctx.now(), auth.data.couple.timezone) : null;
+  await Promise.all([
+    ctx.supabase
+      .from('privacy_settings')
+      .update({
+        share_body: d.privacy.shareBody,
+        share_food: d.privacy.shareFood,
+        share_health_notes: d.privacy.shareHealthNotes,
+        share_wellbeing: d.privacy.shareWellbeing,
+      })
+      .eq('user_id', auth.data.userId),
+    today && d.weightValue && d.weightValue > 0
+      ? ctx.supabase.from('body_weights').upsert(
+          {
+            user_id: auth.data.userId,
+            date: today,
+            weight_kg: toKg(d.weightValue, d.weightUnit),
+            input_value: d.weightValue,
+            input_unit: d.weightUnit,
+          },
+          { onConflict: 'user_id,date' }
+        )
+      : Promise.resolve(),
+  ]);
 
-  if (d.weightValue && d.weightValue > 0) {
-    const today = localDate(ctx.now(), auth.data.couple.timezone);
-    await ctx.supabase.from('body_weights').upsert(
-      {
-        user_id: auth.data.userId,
-        date: today,
-        weight_kg: toKg(d.weightValue, d.weightUnit),
-        input_value: d.weightValue,
-        input_unit: d.weightUnit,
-      },
-      { onConflict: 'user_id,date' }
-    );
-  }
-
+  ctx.revalidate('/(app)');
   ctx.revalidate('/');
   ctx.revalidate('/ajustes');
   return ok({ onboardedAt: nowIso });
@@ -147,6 +149,7 @@ export async function updateProfileService(
     if (error.code === '23505') return fail('CONFLICT', 'Ese color ya lo usa tu pareja.');
     return fail('INTERNAL', 'No pudimos actualizar tu perfil.');
   }
+  ctx.revalidate('/(app)');
   ctx.revalidate('/');
   ctx.revalidate('/ajustes/perfil');
   return ok({ updated: true });
@@ -264,6 +267,7 @@ export async function updateCoupleSettingsService(
     .update(patch)
     .eq('id', auth.data.couple.id);
   if (error) return fail('INTERNAL', 'No pudimos actualizar tu equipo.');
+  ctx.revalidate('/(app)');
   ctx.revalidate('/ajustes/equipo');
   ctx.revalidate('/');
   ctx.revalidate('/pareja');

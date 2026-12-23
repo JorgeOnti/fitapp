@@ -4,7 +4,7 @@ import type { LastPerformanceEntry } from '@/domain/types';
 import type { Tables } from '@/types/database';
 import { requireUser } from '../auth';
 import { getDefaultServerContext, type ServerContext } from '../context';
-import { loadLastPerformanceForExercises } from '../services/helpers';
+import { loadExercisesCatalogRows, loadLastPerformanceForExercises } from '../services/helpers';
 
 export interface SessionForLoggingView {
   session: Tables<'workout_sessions'>;
@@ -50,14 +50,8 @@ export async function getSessionForLogging(
   const auth = authRes.data;
   const unit = auth.profile.weight_unit;
 
-  const { data: session } = await ctx.supabase
-    .from('workout_sessions')
-    .select('*')
-    .eq('id', sessionId)
-    .single();
-  if (!session) return null;
-
-  const [seRes, setsRes, exCatalogRes, cbRes, prRes] = await Promise.all([
+  const [sessRes, seRes, setsRes, exCatalogRows, cbRes, prRes] = await Promise.all([
+    ctx.supabase.from('workout_sessions').select('*').eq('id', sessionId).maybeSingle(),
     ctx.supabase
       .from('session_exercises')
       .select('*')
@@ -68,33 +62,38 @@ export async function getSessionForLogging(
       .select('*')
       .eq('session_id', sessionId)
       .order('set_index', { ascending: true }),
-    ctx.supabase.from('exercises').select('*'),
+    loadExercisesCatalogRows(ctx),
     ctx.supabase.from('cardio_logs').select('*').eq('session_id', sessionId),
     ctx.supabase.from('personal_records').select('*').eq('session_id', sessionId),
   ]);
 
-  const seRows = seRes.data ?? [];
-  const exMap = new Map((exCatalogRes.data ?? []).map((e) => [e.id, e]));
+  const session = sessRes.data;
+  if (!session) return null;
 
-  const [planExRes, planCardioRes] = session.plan_day_id
-    ? await Promise.all([
-        ctx.supabase
+  const seRows = seRes.data ?? [];
+  const exMap = new Map(exCatalogRows.map((e) => [e.id, e]));
+
+  const [planExRes, planCardioRes, lastPerf] = await Promise.all([
+    session.plan_day_id
+      ? ctx.supabase
           .from('plan_exercises')
           .select('exercise_id, suggested_weight_kg, progression_hint')
-          .eq('plan_day_id', session.plan_day_id),
-        ctx.supabase
+          .eq('plan_day_id', session.plan_day_id)
+      : Promise.resolve({ data: [] as { exercise_id: string; suggested_weight_kg: number | null; progression_hint: string | null }[] }),
+    session.plan_day_id
+      ? ctx.supabase
           .from('plan_cardio_blocks')
           .select('id, cardio_type, minutes, intensity')
-          .eq('plan_day_id', session.plan_day_id),
-      ])
-    : [{ data: [] }, { data: [] }];
+          .eq('plan_day_id', session.plan_day_id)
+      : Promise.resolve({ data: [] as Pick<Tables<'plan_cardio_blocks'>, 'id' | 'cardio_type' | 'minutes' | 'intensity'>[] }),
+    loadLastPerformanceForExercises(
+      ctx,
+      session.user_id,
+      seRows.map((e) => e.exercise_id),
+      sessionId
+    ),
+  ]);
   const planByEx = new Map((planExRes.data ?? []).map((p) => [p.exercise_id, p]));
-  const lastPerf = await loadLastPerformanceForExercises(
-    ctx,
-    session.user_id,
-    seRows.map((e) => e.exercise_id),
-    sessionId
-  );
   const lpMap = new Map(lastPerf.map((l) => [l.exerciseId, l.sets]));
 
   const setsBySe = new Map<string, Tables<'sets'>[]>();

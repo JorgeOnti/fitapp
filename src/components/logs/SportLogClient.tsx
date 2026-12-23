@@ -56,7 +56,6 @@ export function SportLogClient({
     if (res.ok) {
       showToast({ message: `Registrado · ${res.data.kcal ? `≈ ${res.data.kcal} kcal` : '¡Bien!'}` });
       router.push('/');
-      router.refresh();
     } else {
       showToast({ message: res.error.message });
     }

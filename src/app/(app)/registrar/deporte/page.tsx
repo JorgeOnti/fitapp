@@ -3,7 +3,7 @@ import { SportLogClient } from '@/components/logs/SportLogClient';
 import { localDate } from '@/domain/dates';
 import { requireUser } from '@/server/auth';
 import { getDefaultServerContext } from '@/server/context';
-import { loadOwnBodyWeightKg } from '@/server/services/helpers';
+import { loadOwnBodyWeightKg, loadSportsCatalogRows } from '@/server/services/helpers';
 
 export default async function RegisterSportPage({
   searchParams,
@@ -16,15 +16,21 @@ export default async function RegisterSportPage({
   const today = localDate(ctx.now(), authRes.data.couple.timezone);
   const sp = await searchParams;
 
-  const [sportsRes, weightKg] = await Promise.all([
-    ctx.supabase.from('sports').select('id, name, emoji, met_min, met_max').order('name'),
+  const [sportsRows, weightKg] = await Promise.all([
+    loadSportsCatalogRows(ctx),
     loadOwnBodyWeightKg(ctx, authRes.data.userId, today),
   ]);
 
   return (
     <SportLogClient
       date={today}
-      sports={sportsRes.data ?? []}
+      sports={sportsRows.map(({ id, name, emoji, met_min, met_max }) => ({
+        id,
+        name,
+        emoji,
+        met_min,
+        met_max,
+      }))}
       initialSportId={sp.sport ?? 'fut'}
       bodyWeightKg={weightKg}
     />

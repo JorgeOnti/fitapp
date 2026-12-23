@@ -171,7 +171,6 @@ export function SurveyClient({
     setPending(false);
     if (res.ok) {
       router.push(`/plan/${weekStart}`);
-      router.refresh();
     } else {
       showToast({ message: res.error.message });
     }
@@ -195,7 +194,6 @@ export function SurveyClient({
     if (res.ok) {
       if (res.data.message) showToast({ message: res.data.message, durationMs: 7000 });
       router.push(`/plan/${weekStart}`);
-      router.refresh();
     } else {
       showToast({ message: res.error.message });
     }

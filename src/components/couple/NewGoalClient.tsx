@@ -52,7 +52,6 @@ export function NewGoalClient({ today }: { today: string }) {
     setPending(false);
     if (res.ok) {
       router.push('/pareja/metas');
-      router.refresh();
     } else {
       showToast({ message: res.error.message });
     }

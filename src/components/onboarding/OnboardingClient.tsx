@@ -64,7 +64,6 @@ export function OnboardingClient({
       return;
     }
     router.replace('/encuesta');
-    router.refresh();
   }
 
   return (

@@ -124,7 +124,6 @@ export function DayEditorClient({
       planDayId: day.id,
       orderedIds: copy.map((e) => e.id),
     });
-    router.refresh();
   }
 
   async function handleToggleFav(exId: string) {

@@ -74,33 +74,46 @@ export function LiveWorkoutBanner({
     }
   }, [activeSession, pathname]);
 
-  // Avisos de descanso: a los 10 s y al terminar.
+  const sessionId = snap?.sessionId ?? activeSession?.id ?? null;
+  const bannerVisible =
+    Boolean(sessionId) && !pathname.startsWith('/entreno/') && !pathname.startsWith('/onboarding');
+  const endsAt = snap?.restEndsAtMs ?? null;
+  const total = snap?.restTotalSeconds ?? 0;
+
+  // Avisos de descanso: a los 10 s y al terminar (sin setInterval cuando no hay entreno activo).
   useEffect(() => {
-    const endsAt = snap?.restEndsAtMs ?? null;
-    const total = snap?.restTotalSeconds ?? 0;
+    if (!sessionId) return;
+    const nowInit = Date.now();
+    const needsRestTick = endsAt !== null && (endsAt > nowInit - 1000 || endedRef.current !== endsAt);
+    if (!needsRestTick && !bannerVisible) return;
+
     const id = setInterval(() => {
       const n = Date.now();
       setNow(n);
-      if (!endsAt) return;
-      const left = Math.ceil((endsAt - n) / 1000);
-      const visible = document.visibilityState === 'visible';
-      if (left <= 10 && left > 7 && total >= 30 && warnedRef.current !== endsAt) {
-        warnedRef.current = endsAt;
-        if (visible) {
-          playRestWarning();
-          vibrate(40);
+      if (endsAt !== null) {
+        const left = Math.ceil((endsAt - n) / 1000);
+        const visible = document.visibilityState === 'visible';
+        if (left <= 10 && left > 7 && total >= 30 && warnedRef.current !== endsAt) {
+          warnedRef.current = endsAt;
+          if (visible) {
+            playRestWarning();
+            vibrate(40);
+          }
+        }
+        if (left <= 0 && endedRef.current !== endsAt) {
+          endedRef.current = endsAt;
+          if (visible) {
+            playRestChime();
+            vibrate([200, 100, 200, 100, 300]);
+          }
+        }
+        if (n >= endsAt && endedRef.current === endsAt && !bannerVisible) {
+          clearInterval(id);
         }
       }
-      if (left <= 0 && endedRef.current !== endsAt) {
-        endedRef.current = endsAt;
-        if (visible) {
-          playRestChime();
-          vibrate([200, 100, 200, 100, 300]);
-        }
-      }
-    }, 250);
+    }, needsRestTick ? 250 : 1000);
     return () => clearInterval(id);
-  }, [snap?.restEndsAtMs, snap?.restTotalSeconds]);
+  }, [sessionId, bannerVisible, endsAt, total]);
 
   // Pantalla bloqueada / app en segundo plano: notificación fija + aviso push al terminar.
   useEffect(() => {
@@ -141,8 +154,7 @@ export function LiveWorkoutBanner({
     };
   }, []);
 
-  const sessionId = snap?.sessionId ?? activeSession?.id ?? null;
-  if (!sessionId || pathname.startsWith('/entreno/') || pathname.startsWith('/onboarding')) return null;
+  if (!bannerVisible || !sessionId) return null;
   const title = snap?.sessionTitle ?? activeSession?.title ?? 'Entreno';
   const startedAt = snap?.startedAt ?? activeSession?.startedAt ?? null;
   const elapsed = startedAt ? Math.max(0, Math.floor((now - new Date(startedAt).getTime()) / 1000)) : 0;

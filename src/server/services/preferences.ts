@@ -5,7 +5,7 @@ import type { MuscleTarget } from '@/domain/types';
 import { requireUser } from '../auth';
 import type { ServerContext } from '../context';
 import { fail, ok, type ActionResult } from '../types';
-import { loadCustomCatalog, mapExerciseRow } from './helpers';
+import { loadCustomCatalog, loadExercisesCatalogRows, mapExerciseRow } from './helpers';
 
 export type ExercisePreference = 'like' | 'dislike' | 'none';
 
@@ -86,15 +86,15 @@ export async function getExercisePreferencesView(ctx: ServerContext): Promise<Ex
   if (!auth.ok) return null;
   const userId = auth.data.userId;
 
-  const [exRes, favRes, disRes] = await Promise.all([
-    ctx.supabase.from('exercises').select('*'),
+  const [exRows, favRes, disRes] = await Promise.all([
+    loadExercisesCatalogRows(ctx),
     ctx.supabase.from('favorites').select('exercise_id').eq('user_id', userId),
     ctx.supabase.from('exercise_dislikes').select('exercise_id').eq('user_id', userId),
   ]);
 
   const libById = new Map(EXERCISE_LIBRARY.map((e) => [e.id, e]));
   const byTarget = new Map<MuscleTarget, PreferenceGroup['exercises']>();
-  for (const row of exRes.data ?? []) {
+  for (const row of exRows) {
     if (row.owner_id !== null && row.owner_id !== userId) continue;
     const domainEx = libById.get(row.id) ?? mapExerciseRow(row);
     const primary = exerciseTargets(domainEx)[0] ?? 'core';

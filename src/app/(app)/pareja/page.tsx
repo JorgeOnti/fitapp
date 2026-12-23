@@ -142,6 +142,8 @@ export default async function CouplePage() {
                   <img
                     src={ev.photoUrl}
                     alt="Foto del entreno"
+                    loading="lazy"
+                    decoding="async"
                     className="w-full rounded-2xl object-cover max-h-72"
                   />
                 ) : null}

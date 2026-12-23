@@ -3,6 +3,7 @@ import { WorkoutLoggerClient } from '@/components/workout/WorkoutLoggerClient';
 import { requireUser } from '@/server/auth';
 import { getDefaultServerContext } from '@/server/context';
 import { getSessionForLogging } from '@/server/queries/workout';
+import { loadExercisesCatalogRows } from '@/server/services/helpers';
 
 export default async function WorkoutPage({
   params,
@@ -14,11 +15,11 @@ export default async function WorkoutPage({
   if (!authRes.ok) redirect('/login');
   const { sesionId } = await params;
 
-  const [view, catalogRes] = await Promise.all([
+  const [view, catalog] = await Promise.all([
     getSessionForLogging(sesionId, ctx),
-    ctx.supabase.from('exercises').select('*').order('name'),
+    loadExercisesCatalogRows(ctx),
   ]);
   if (!view) redirect('/');
 
-  return <WorkoutLoggerClient view={view} catalog={catalogRes.data ?? []} />;
+  return <WorkoutLoggerClient view={view} catalog={catalog} />;
 }

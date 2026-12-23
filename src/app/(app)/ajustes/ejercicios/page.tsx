@@ -1,9 +1,15 @@
 import { redirect } from 'next/navigation';
 import { ExercisesSettingsClient } from '@/components/settings/ExercisesSettingsClient';
-import { getSettings } from '@/server/queries/settings';
+import { requireUser } from '@/server/auth';
+import { getDefaultServerContext } from '@/server/context';
 
 export default async function ExercisesSettingsPage() {
-  const s = await getSettings();
-  if (!s) redirect('/login');
-  return <ExercisesSettingsClient customExercises={s.customExercises} />;
+  const ctx = await getDefaultServerContext();
+  const authRes = await requireUser(ctx);
+  if (!authRes.ok) redirect('/login');
+  const { data: customExercises } = await ctx.supabase
+    .from('exercises')
+    .select('*')
+    .eq('owner_id', authRes.data.userId);
+  return <ExercisesSettingsClient customExercises={customExercises ?? []} />;
 }

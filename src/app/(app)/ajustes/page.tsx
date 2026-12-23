@@ -4,7 +4,8 @@ import { redirect } from 'next/navigation';
 import { BigButton } from '@/components/ui/BigButton';
 import { PartnerAvatar } from '@/components/ui/PartnerAvatar';
 import { signOut } from '@/server/actions/auth';
-import { getSettings } from '@/server/queries/settings';
+import { requireUser } from '@/server/auth';
+import { getDefaultServerContext } from '@/server/context';
 
 const LINKS = [
   ['/ajustes/perfil', '👤', 'Perfil y unidades'],
@@ -17,21 +18,23 @@ const LINKS = [
 ] as const;
 
 export default async function SettingsPage() {
-  const settings = await getSettings();
-  if (!settings) redirect('/login');
+  const ctx = await getDefaultServerContext();
+  const authRes = await requireUser(ctx);
+  if (!authRes.ok) redirect('/login');
+  const { profile, couple } = authRes.data;
 
   return (
     <main className="space-y-4">
       <header className="flex items-center gap-3">
         <PartnerAvatar
-          emoji={settings.profile.avatar_emoji}
-          color={settings.profile.accent_color}
+          emoji={profile.avatar_emoji}
+          color={profile.accent_color}
           size="lg"
         />
         <div>
-          <h1 className="text-2xl font-extrabold font-heading">{settings.profile.display_name}</h1>
+          <h1 className="text-2xl font-extrabold font-heading">{profile.display_name}</h1>
           <p className="text-xs text-[var(--text-muted)]">
-            Equipo {settings.couple.name} · {settings.profile.weight_unit}
+            Equipo {couple.name} · {profile.weight_unit}
           </p>
         </div>
       </header>

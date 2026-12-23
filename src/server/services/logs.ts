@@ -228,6 +228,9 @@ export async function deleteLogService(
     .eq('ref_id', input.id)
     .eq('actor_id', auth.data.userId);
 
+  if (input.kind === 'session') {
+    ctx.revalidate('/(app)');
+  }
   ctx.revalidate('/');
   ctx.revalidate('/progreso');
   ctx.revalidate('/pareja');

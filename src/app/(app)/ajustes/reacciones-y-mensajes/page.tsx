@@ -1,9 +1,16 @@
 import { redirect } from 'next/navigation';
 import { MessagesSettingsClient } from '@/components/settings/MessagesSettingsClient';
-import { getSettings } from '@/server/queries/settings';
+import { requireUser } from '@/server/auth';
+import { getDefaultServerContext } from '@/server/context';
 
 export default async function ReactionsMessagesSettingsPage() {
-  const s = await getSettings();
-  if (!s) redirect('/login');
-  return <MessagesSettingsClient initialMessages={s.ownMessages} />;
+  const ctx = await getDefaultServerContext();
+  const authRes = await requireUser(ctx);
+  if (!authRes.ok) redirect('/login');
+  const { data: ownMessages } = await ctx.supabase
+    .from('motivation_messages')
+    .select('*')
+    .eq('author_id', authRes.data.userId)
+    .order('created_at', { ascending: false });
+  return <MessagesSettingsClient initialMessages={ownMessages ?? []} />;
 }

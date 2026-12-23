@@ -1,8 +1,7 @@
 import 'server-only';
 import { selectBodyWeightForDate, type WeightEntry } from '@/domain/calories';
-import { isoDow } from '@/domain/dates';
+import { addDaysISO, isoDow } from '@/domain/dates';
 import type {
-  CardioBlock,
   Exercise,
   LastPerformanceEntry,
   PainZone,
@@ -14,7 +13,7 @@ import type {
   TemplateId,
 } from '@/domain/types';
 import type { Tables } from '@/types/database';
-import type { ServerContext } from '../context';
+import { memoizeOnContext, type ServerContext } from '../context';
 import { buildFeedPayload } from '../feed';
 import type { Database } from '@/types/database';
 
@@ -72,16 +71,34 @@ export function parseSurveySports(raw: unknown): SurveySportEntry[] {
   return out;
 }
 
+export async function loadExercisesCatalogRows(
+  ctx: ServerContext
+): Promise<Tables<'exercises'>[]> {
+  return memoizeOnContext(ctx, 'catalog:exercises', async () => {
+    const { data } = await ctx.supabase.from('exercises').select('*').order('name');
+    return data ?? [];
+  });
+}
+
+export async function loadSportsCatalogRows(
+  ctx: ServerContext
+): Promise<Tables<'sports'>[]> {
+  return memoizeOnContext(ctx, 'catalog:sports', async () => {
+    const { data } = await ctx.supabase.from('sports').select('*').order('name');
+    return data ?? [];
+  });
+}
+
 export async function loadCustomCatalog(
   ctx: ServerContext,
   userId: string
 ): Promise<{ customExercises: Exercise[]; customSports: Sport[]; allExercises: Map<string, Exercise>; allSports: Map<string, Sport> }> {
-  const [exRes, spRes] = await Promise.all([
-    ctx.supabase.from('exercises').select('*'),
-    ctx.supabase.from('sports').select('*'),
+  const [exRows, spRows] = await Promise.all([
+    loadExercisesCatalogRows(ctx),
+    loadSportsCatalogRows(ctx),
   ]);
-  const allEx = (exRes.data ?? []).map(mapExerciseRow);
-  const allSp = (spRes.data ?? []).map(mapSportRow);
+  const allEx = exRows.map(mapExerciseRow);
+  const allSp = spRows.map(mapSportRow);
   return {
     customExercises: allEx.filter((e) => e.ownerId === userId),
     customSports: allSp.filter((s) => s.ownerId === userId),
@@ -196,32 +213,22 @@ export async function loadPreviousSlotMap(
   prevWeekStart: string
 ): Promise<Map<string, string>> {
   const map = new Map<string, string>();
-  const { data: plan } = await ctx.supabase
-    .from('weekly_plans')
-    .select('id')
-    .eq('user_id', userId)
-    .eq('week_start', prevWeekStart)
-    .maybeSingle();
-  if (!plan) return map;
-
+  const prevWeekEnd = addDaysISO(prevWeekStart, 6);
   const { data: days } = await ctx.supabase
     .from('plan_days')
-    .select('id, template, kind')
-    .eq('plan_id', plan.id)
-    .eq('kind', 'fuerza');
+    .select('id, template, kind, plan_exercises(position, exercise_id)')
+    .eq('user_id', userId)
+    .eq('kind', 'fuerza')
+    .gte('date', prevWeekStart)
+    .lte('date', prevWeekEnd);
   if (!days || days.length === 0) return map;
 
-  const templateByDay = new Map(days.map((d) => [d.id, d.template]));
-  const { data: exRows } = await ctx.supabase
-    .from('plan_exercises')
-    .select('plan_day_id, position, exercise_id')
-    .in('plan_day_id', days.map((d) => d.id))
-    .order('position', { ascending: true });
-
-  for (const row of exRows ?? []) {
-    const tpl = templateByDay.get(row.plan_day_id);
-    if (!tpl) continue;
-    map.set(`${tpl}:${row.position - 1}`, row.exercise_id);
+  for (const day of days) {
+    if (!day.template) continue;
+    const exercises = [...(day.plan_exercises ?? [])].sort((a, b) => a.position - b.position);
+    for (const row of exercises) {
+      map.set(`${day.template}:${row.position - 1}`, row.exercise_id);
+    }
   }
   return map;
 }
@@ -231,58 +238,15 @@ export async function loadPlannedDaysDomain(
   userId: string,
   weekStart: string
 ): Promise<PlannedDay[]> {
-  const { data: plan } = await ctx.supabase
-    .from('weekly_plans')
-    .select('id')
-    .eq('user_id', userId)
-    .eq('week_start', weekStart)
-    .maybeSingle();
-  if (!plan) return [];
-
+  const weekEnd = addDaysISO(weekStart, 6);
   const { data: dayRows } = await ctx.supabase
     .from('plan_days')
-    .select('*')
-    .eq('plan_id', plan.id)
+    .select('*, plan_exercises(*), plan_cardio_blocks(*)')
+    .eq('user_id', userId)
+    .gte('date', weekStart)
+    .lte('date', weekEnd)
     .order('date', { ascending: true });
   if (!dayRows || dayRows.length === 0) return [];
-
-  const dayIds = dayRows.map((d) => d.id);
-  const [exRes, cbRes] = await Promise.all([
-    ctx.supabase.from('plan_exercises').select('*').in('plan_day_id', dayIds).order('position', { ascending: true }),
-    ctx.supabase.from('plan_cardio_blocks').select('*').in('plan_day_id', dayIds),
-  ]);
-
-  const exByDay = new Map<string, PlannedDay['exercises']>();
-  for (const ex of exRes.data ?? []) {
-    const arr = exByDay.get(ex.plan_day_id) ?? [];
-    arr.push({
-      position: ex.position,
-      exerciseId: ex.exercise_id,
-      slotPattern: ex.slot_pattern ?? 'core',
-      slotType: ex.slot_type,
-      sets: ex.sets,
-      repsMin: ex.reps_min,
-      repsMax: ex.reps_max,
-      restSeconds: ex.rest_seconds,
-      suggestedWeightKg: ex.suggested_weight_kg !== null ? Number(ex.suggested_weight_kg) : null,
-      progressionHint: ex.progression_hint,
-      note: ex.note,
-    });
-    exByDay.set(ex.plan_day_id, arr);
-  }
-
-  const cbByDay = new Map<string, CardioBlock[]>();
-  for (const cb of cbRes.data ?? []) {
-    const arr = cbByDay.get(cb.plan_day_id) ?? [];
-    arr.push({
-      cardioType: cb.cardio_type,
-      minutes: cb.minutes,
-      intensity: cb.intensity,
-      distanceKm: cb.distance_km !== null ? Number(cb.distance_km) : null,
-      autoAdded: cb.auto_added,
-    });
-    cbByDay.set(cb.plan_day_id, arr);
-  }
 
   return dayRows.map((d) => ({
     date: d.date,
@@ -292,8 +256,28 @@ export async function loadPlannedDaysDomain(
     title: d.title,
     sportId: d.sport_id,
     estimatedMinutes: d.estimated_minutes,
-    exercises: exByDay.get(d.id) ?? [],
-    cardioBlocks: cbByDay.get(d.id) ?? [],
+    exercises: [...(d.plan_exercises ?? [])]
+      .sort((a, b) => a.position - b.position)
+      .map((ex) => ({
+        position: ex.position,
+        exerciseId: ex.exercise_id,
+        slotPattern: ex.slot_pattern ?? 'core',
+        slotType: ex.slot_type,
+        sets: ex.sets,
+        repsMin: ex.reps_min,
+        repsMax: ex.reps_max,
+        restSeconds: ex.rest_seconds,
+        suggestedWeightKg: ex.suggested_weight_kg !== null ? Number(ex.suggested_weight_kg) : null,
+        progressionHint: ex.progression_hint,
+        note: ex.note,
+      })),
+    cardioBlocks: (d.plan_cardio_blocks ?? []).map((cb) => ({
+      cardioType: cb.cardio_type,
+      minutes: cb.minutes,
+      intensity: cb.intensity,
+      distanceKm: cb.distance_km !== null ? Number(cb.distance_km) : null,
+      autoAdded: cb.auto_added,
+    })),
   }));
 }
 

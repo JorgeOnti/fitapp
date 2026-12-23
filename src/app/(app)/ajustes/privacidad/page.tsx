@@ -1,17 +1,20 @@
 import { redirect } from 'next/navigation';
 import { PrivacySettingsClient } from '@/components/settings/PrivacySettingsClient';
-import { getSettings } from '@/server/queries/settings';
+import { requireUser } from '@/server/auth';
+import { getDefaultServerContext } from '@/server/context';
 
 export default async function PrivacySettingsPage() {
-  const s = await getSettings();
-  if (!s) redirect('/login');
+  const ctx = await getDefaultServerContext();
+  const authRes = await requireUser(ctx);
+  if (!authRes.ok) redirect('/login');
+  const { privacy } = authRes.data;
   return (
     <PrivacySettingsClient
       initial={{
-        shareBody: s.privacy.share_body,
-        shareFood: s.privacy.share_food,
-        shareHealthNotes: s.privacy.share_health_notes,
-        shareWellbeing: s.privacy.share_wellbeing,
+        shareBody: privacy.share_body,
+        shareFood: privacy.share_food,
+        shareHealthNotes: privacy.share_health_notes,
+        shareWellbeing: privacy.share_wellbeing,
       }}
     />
   );

@@ -5,7 +5,7 @@ import { isTemplateId } from '@/domain/generator/days';
 import type { PriorityMuscle, TemplateId } from '@/domain/types';
 import { requireUser } from '@/server/auth';
 import { getDefaultServerContext } from '@/server/context';
-import { parseSurveySports } from '@/server/services/helpers';
+import { loadSportsCatalogRows, parseSurveySports } from '@/server/services/helpers';
 import { PRIORITY_MUSCLES } from '@/server/services/survey';
 
 export default async function SurveyPage({
@@ -25,8 +25,8 @@ export default async function SurveyPage({
     sp.semana && /^\d{4}-\d{2}-\d{2}$/.test(sp.semana) ? sp.semana : currentWeek;
   const isMidWeek = weekStart === currentWeek && today > weekStart;
 
-  const [sportsRes, sameWeekRes, lastSurveyRes, favRes, disRes, doneRes] = await Promise.all([
-    ctx.supabase.from('sports').select('id, name, emoji, impact').order('name'),
+  const [sportsRows, sameWeekRes, lastSurveyRes, recentPainsRes, favRes, disRes, doneRes] = await Promise.all([
+    loadSportsCatalogRows(ctx),
     ctx.supabase
       .from('weekly_surveys')
       .select('*')
@@ -40,6 +40,12 @@ export default async function SurveyPage({
       .order('week_start', { ascending: false })
       .limit(1)
       .maybeSingle(),
+    ctx.supabase
+      .from('survey_pains')
+      .select('week_start, zones')
+      .eq('user_id', auth.userId)
+      .order('week_start', { ascending: false })
+      .limit(5),
     ctx.supabase.from('favorites').select('exercise_id', { count: 'exact', head: true }).eq('user_id', auth.userId),
     ctx.supabase
       .from('exercise_dislikes')
@@ -60,19 +66,24 @@ export default async function SurveyPage({
   const last = sameWeekRes.data ?? lastSurveyRes.data;
   let pains: ('rodillas' | 'espalda_baja' | 'hombros' | 'munecas')[] = [];
   if (last) {
-    const { data: pRow } = await ctx.supabase
-      .from('survey_pains')
-      .select('zones')
-      .eq('user_id', auth.userId)
-      .eq('week_start', last.week_start)
-      .maybeSingle();
-    pains = pRow?.zones ?? [];
+    const cachedPain = (recentPainsRes.data ?? []).find((p) => p.week_start === last.week_start);
+    if (cachedPain) {
+      pains = cachedPain.zones ?? [];
+    } else {
+      const { data: pRow } = await ctx.supabase
+        .from('survey_pains')
+        .select('zones')
+        .eq('user_id', auth.userId)
+        .eq('week_start', last.week_start)
+        .maybeSingle();
+      pains = pRow?.zones ?? [];
+    }
   }
 
   return (
     <SurveyClient
       weekStart={weekStart}
-      sportsCatalog={sportsRes.data ?? []}
+      sportsCatalog={sportsRows.map(({ id, name, emoji, impact }) => ({ id, name, emoji, impact }))}
       preferenceCounts={{ likes: favRes.count ?? 0, dislikes: disRes.count ?? 0 }}
       midWeek={isMidWeek ? { doneCount: doneRes.count ?? 0 } : null}
       initial={{

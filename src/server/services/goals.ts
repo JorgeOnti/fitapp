@@ -12,10 +12,10 @@ import {
 } from '@/domain/streaks';
 import type { Tables } from '@/types/database';
 import { requireUser, type AuthenticatedContext } from '../auth';
-import type { ServerContext } from '../context';
+import { memoizeOnContext, type ServerContext } from '../context';
 import { sendToUser } from '../push';
 import { fail, ok, type ActionResult } from '../types';
-import { insertFeedEvent } from './helpers';
+import { insertFeedEvent, loadSportsCatalogRows } from './helpers';
 
 const createGoalSchema = z.object({
   metric: z.enum([
@@ -51,132 +51,181 @@ export async function loadSharedStreakSummary(
   togetherSessions: number;
   myDayMap: Map<string, DayStatus>;
   partnerDayMap: Map<string, DayStatus>;
+  activities: GoalActivityRecord[];
+  myWildcards: Tables<'wildcards'>[];
+  myWildcardDates: string[];
+  myCompletedSessions: { id: string; date: string; started_at: string }[];
 }> {
-  const memberIds = auth.partner ? [auth.userId, auth.partner.id] : [auth.userId];
-  const [planDaysRes, sessRes, setsRes, sportLogsRes, sportsRes, cardioRes, wildRes, propRes] =
-    await Promise.all([
-      ctx.supabase.from('plan_days').select('user_id, date, kind').in('user_id', memberIds).lte('date', today),
-      ctx.supabase
-        .from('workout_sessions')
-        .select('id, user_id, date, status, active_minutes, started_at')
-        .in('user_id', memberIds)
-        .in('status', ['completed', 'auto_closed']),
-      ctx.supabase.from('sets').select('session_id, user_id, is_warmup').in('user_id', memberIds).eq('is_warmup', false),
-      ctx.supabase.from('sport_logs').select('user_id, date, sport_id, minutes').in('user_id', memberIds),
-      ctx.supabase.from('sports').select('id, category'),
-      ctx.supabase.from('cardio_logs').select('user_id, date, minutes').in('user_id', memberIds),
-      ctx.supabase.from('wildcards').select('user_id, date').in('user_id', memberIds),
-      ctx.supabase
-        .from('shared_day_proposals')
-        .select('date, status')
-        .eq('couple_id', auth.couple.id)
-        .eq('status', 'accepted'),
-    ]);
+  return memoizeOnContext(ctx, `streaks:${auth.userId}:${today}`, async () => {
+    const memberIds = auth.partner ? [auth.userId, auth.partner.id] : [auth.userId];
+    const [planDaysRes, sessRes, setsRes, sportLogsRes, sportsRows, cardioRes, wildRes, propRes] =
+      await Promise.all([
+        ctx.supabase.from('plan_days').select('user_id, date, kind').in('user_id', memberIds).lte('date', today),
+        ctx.supabase
+          .from('workout_sessions')
+          .select('id, user_id, date, status, active_minutes, started_at')
+          .in('user_id', memberIds)
+          .in('status', ['completed', 'auto_closed']),
+        ctx.supabase.from('sets').select('session_id, user_id, is_warmup').in('user_id', memberIds).eq('is_warmup', false),
+        ctx.supabase.from('sport_logs').select('user_id, date, sport_id, minutes').in('user_id', memberIds),
+        loadSportsCatalogRows(ctx),
+        ctx.supabase.from('cardio_logs').select('user_id, date, minutes, distance_km').in('user_id', memberIds),
+        ctx.supabase.from('wildcards').select('*').in('user_id', memberIds),
+        ctx.supabase
+          .from('shared_day_proposals')
+          .select('date, status')
+          .eq('couple_id', auth.couple.id)
+          .eq('status', 'accepted'),
+      ]);
 
-  const sportCat = new Map((sportsRes.data ?? []).map((s) => [s.id, s.category]));
-  const workSetsBySession = new Map<string, number>();
-  for (const s of setsRes.data ?? []) {
-    workSetsBySession.set(s.session_id, (workSetsBySession.get(s.session_id) ?? 0) + 1);
-  }
-
-  function buildDays(uid: string): { date: string; status: DayStatus }[] {
-    const planDays = (planDaysRes.data ?? []).filter((d) => d.user_id === uid);
-    const allDates = new Set<string>(planDays.map((d) => d.date));
-    const planByDate = new Map(planDays.map((d) => [d.date, d.kind]));
-
-    const workSetsByDate = new Map<string, number>();
-    for (const s of sessRes.data ?? []) {
-      if (s.user_id !== uid) continue;
-      allDates.add(s.date);
-      workSetsByDate.set(
-        s.date,
-        (workSetsByDate.get(s.date) ?? 0) + (workSetsBySession.get(s.id) ?? 0)
-      );
+    const sportCat = new Map(sportsRows.map((s) => [s.id, s.category]));
+    const workSetsBySession = new Map<string, number>();
+    for (const s of setsRes.data ?? []) {
+      workSetsBySession.set(s.session_id, (workSetsBySession.get(s.session_id) ?? 0) + 1);
     }
 
-    const sportMaxByDate = new Map<string, number>();
-    const cardioSumByDate = new Map<string, number>();
-    for (const sl of sportLogsRes.data ?? []) {
-      if (sl.user_id !== uid) continue;
-      allDates.add(sl.date);
-      if (sportCat.get(sl.sport_id) === 'cardio') {
-        cardioSumByDate.set(sl.date, (cardioSumByDate.get(sl.date) ?? 0) + sl.minutes);
-      } else {
-        sportMaxByDate.set(sl.date, Math.max(sportMaxByDate.get(sl.date) ?? 0, sl.minutes));
+    function buildDays(uid: string): { date: string; status: DayStatus }[] {
+      const planDays = (planDaysRes.data ?? []).filter((d) => d.user_id === uid);
+      const allDates = new Set<string>(planDays.map((d) => d.date));
+      const planByDate = new Map(planDays.map((d) => [d.date, d.kind]));
+
+      const workSetsByDate = new Map<string, number>();
+      for (const s of sessRes.data ?? []) {
+        if (s.user_id !== uid) continue;
+        allDates.add(s.date);
+        workSetsByDate.set(
+          s.date,
+          (workSetsByDate.get(s.date) ?? 0) + (workSetsBySession.get(s.id) ?? 0)
+        );
+      }
+
+      const sportMaxByDate = new Map<string, number>();
+      const cardioSumByDate = new Map<string, number>();
+      for (const sl of sportLogsRes.data ?? []) {
+        if (sl.user_id !== uid) continue;
+        allDates.add(sl.date);
+        if (sportCat.get(sl.sport_id) === 'cardio') {
+          cardioSumByDate.set(sl.date, (cardioSumByDate.get(sl.date) ?? 0) + sl.minutes);
+        } else {
+          sportMaxByDate.set(sl.date, Math.max(sportMaxByDate.get(sl.date) ?? 0, sl.minutes));
+        }
+      }
+
+      for (const cl of cardioRes.data ?? []) {
+        if (cl.user_id !== uid) continue;
+        allDates.add(cl.date);
+        cardioSumByDate.set(cl.date, (cardioSumByDate.get(cl.date) ?? 0) + cl.minutes);
+      }
+
+      const wildcardDates = new Set(
+        (wildRes.data ?? []).filter((w) => w.user_id === uid).map((w) => w.date)
+      );
+      for (const wd of wildcardDates) allDates.add(wd);
+
+      return Array.from(allDates)
+        .filter((d) => d <= today)
+        .sort()
+        .map((date) => {
+          const kind = planByDate.get(date);
+          const status = dayStatus(
+            {
+              date,
+              hasPlan: kind !== undefined,
+              plannedActive: kind === 'fuerza' || kind === 'deporte',
+              completedStrengthWorkSets: workSetsByDate.get(date) ?? 0,
+              sportMinutesMax: sportMaxByDate.get(date) ?? 0,
+              totalCardioMinutes: cardioSumByDate.get(date) ?? 0,
+              hasWildcard: wildcardDates.has(date),
+            },
+            today
+          );
+          return { date, status };
+        });
+    }
+
+    const myDays = buildDays(auth.userId);
+    const partnerDays = auth.partner ? buildDays(auth.partner.id) : [];
+    const myDayMap = new Map(myDays.map((d) => [d.date, d.status]));
+    const partnerDayMap = new Map(partnerDays.map((d) => [d.date, d.status]));
+
+    let togetherDays = 0;
+    for (const [date, status] of myDayMap) {
+      if (status === 'activo' && partnerDayMap.get(date) === 'activo') {
+        togetherDays += 1;
       }
     }
 
-    for (const cl of cardioRes.data ?? []) {
-      if (cl.user_id !== uid) continue;
-      allDates.add(cl.date);
-      cardioSumByDate.set(cl.date, (cardioSumByDate.get(cl.date) ?? 0) + cl.minutes);
-    }
-
-    const wildcardDates = new Set(
-      (wildRes.data ?? []).filter((w) => w.user_id === uid).map((w) => w.date)
+    const acceptedDates = new Set((propRes.data ?? []).map((p) => p.date));
+    const myCompletedSessions = (sessRes.data ?? [])
+      .filter((s) => s.user_id === auth.userId)
+      .map((s) => ({ id: s.id, date: s.date, started_at: s.started_at }));
+    const myCompletedDates = new Set(myCompletedSessions.map((s) => s.date));
+    const partnerCompletedDates = new Set(
+      auth.partner ? (sessRes.data ?? []).filter((s) => s.user_id === auth.partner!.id).map((s) => s.date) : []
     );
-    for (const wd of wildcardDates) allDates.add(wd);
+    let togetherSessions = 0;
+    for (const date of acceptedDates) {
+      if (myCompletedDates.has(date) && partnerCompletedDates.has(date)) {
+        togetherSessions += 1;
+      }
+    }
 
-    return Array.from(allDates)
-      .filter((d) => d <= today)
-      .sort()
-      .map((date) => {
-        const kind = planByDate.get(date);
-        const status = dayStatus(
-          {
-            date,
-            hasPlan: kind !== undefined,
-            plannedActive: kind === 'fuerza' || kind === 'deporte',
-            completedStrengthWorkSets: workSetsByDate.get(date) ?? 0,
-            sportMinutesMax: sportMaxByDate.get(date) ?? 0,
-            totalCardioMinutes: cardioSumByDate.get(date) ?? 0,
-            hasWildcard: wildcardDates.has(date),
-          },
-          today
-        );
-        return { date, status };
+    const activities: GoalActivityRecord[] = [];
+    for (const s of sessRes.data ?? []) {
+      activities.push({
+        userId: s.user_id,
+        date: s.date,
+        kind: 'strength',
+        minutes: s.active_minutes ?? 0,
+        distanceKm: 0,
+        isActiveDay: true,
+        isSharedDayAccepted: acceptedDates.has(s.date),
       });
-  }
-
-  const myDays = buildDays(auth.userId);
-  const partnerDays = auth.partner ? buildDays(auth.partner.id) : [];
-  const myDayMap = new Map(myDays.map((d) => [d.date, d.status]));
-  const partnerDayMap = new Map(partnerDays.map((d) => [d.date, d.status]));
-
-  let togetherDays = 0;
-  for (const [date, status] of myDayMap) {
-    if (status === 'activo' && partnerDayMap.get(date) === 'activo') {
-      togetherDays += 1;
     }
-  }
-
-  const acceptedDates = new Set((propRes.data ?? []).map((p) => p.date));
-  const myCompletedDates = new Set(
-    (sessRes.data ?? []).filter((s) => s.user_id === auth.userId).map((s) => s.date)
-  );
-  const partnerCompletedDates = new Set(
-    auth.partner ? (sessRes.data ?? []).filter((s) => s.user_id === auth.partner!.id).map((s) => s.date) : []
-  );
-  let togetherSessions = 0;
-  for (const date of acceptedDates) {
-    if (myCompletedDates.has(date) && partnerCompletedDates.has(date)) {
-      togetherSessions += 1;
+    for (const sl of sportLogsRes.data ?? []) {
+      activities.push({
+        userId: sl.user_id,
+        date: sl.date,
+        kind: 'sport',
+        minutes: sl.minutes,
+        distanceKm: 0,
+        isActiveDay: sl.minutes >= 15,
+        isSharedDayAccepted: acceptedDates.has(sl.date),
+      });
     }
-  }
+    for (const cl of cardioRes.data ?? []) {
+      activities.push({
+        userId: cl.user_id,
+        date: cl.date,
+        kind: 'cardio',
+        minutes: cl.minutes,
+        distanceKm: cl.distance_km !== null ? Number(cl.distance_km) : 0,
+        isActiveDay: cl.minutes >= 15,
+        isSharedDayAccepted: acceptedDates.has(cl.date),
+      });
+    }
 
-  const sharedCurrent = auth.partner ? sharedStreak(myDays, partnerDays, today) : individualStreak(myDays, today);
-  return {
-    myCurrent: individualStreak(myDays, today),
-    myBest: bestIndividualStreak(myDays),
-    partnerCurrent: individualStreak(partnerDays, today),
-    partnerBest: bestIndividualStreak(partnerDays),
-    sharedCurrent,
-    sharedBest: sharedCurrent,
-    togetherDays,
-    togetherSessions,
-    myDayMap,
-    partnerDayMap,
-  };
+    const myWildcards = (wildRes.data ?? []).filter((w) => w.user_id === auth.userId);
+    const myWildcardDates = myWildcards.map((w) => w.date);
+
+    const sharedCurrent = auth.partner ? sharedStreak(myDays, partnerDays, today) : individualStreak(myDays, today);
+    return {
+      myCurrent: individualStreak(myDays, today),
+      myBest: bestIndividualStreak(myDays),
+      partnerCurrent: individualStreak(partnerDays, today),
+      partnerBest: bestIndividualStreak(partnerDays),
+      sharedCurrent,
+      sharedBest: sharedCurrent,
+      togetherDays,
+      togetherSessions,
+      myDayMap,
+      partnerDayMap,
+      activities,
+      myWildcards,
+      myWildcardDates,
+      myCompletedSessions,
+    };
+  });
 }
 
 export async function evaluateGoalsAndAchievements(
@@ -189,69 +238,19 @@ export async function evaluateGoalsAndAchievements(
   sharedStreak: number;
 }> {
   const today = localDate(ctx.now(), auth.couple.timezone);
-  const memberIds = auth.partner ? [auth.userId, auth.partner.id] : [auth.userId];
   const partnerId = auth.partner?.id ?? auth.userId;
 
-  const [goalsRes, sessRes, sportRes, cardioRes, propRes, streakInfo, achRes] = await Promise.all([
+  const [goalsRes, streakInfo, achRes] = await Promise.all([
     ctx.supabase
       .from('team_goals')
       .select('*')
       .eq('couple_id', auth.couple.id)
       .in('status', ['active', 'achieved', 'redeemed']),
-    ctx.supabase
-      .from('workout_sessions')
-      .select('id, user_id, date, active_minutes, started_at, status')
-      .in('user_id', memberIds)
-      .in('status', ['completed', 'auto_closed']),
-    ctx.supabase.from('sport_logs').select('user_id, date, minutes').in('user_id', memberIds),
-    ctx.supabase
-      .from('cardio_logs')
-      .select('user_id, date, minutes, distance_km')
-      .in('user_id', memberIds),
-    ctx.supabase
-      .from('shared_day_proposals')
-      .select('date')
-      .eq('couple_id', auth.couple.id)
-      .eq('status', 'accepted'),
     loadSharedStreakSummary(ctx, auth, today),
     ctx.supabase.from('achievements').select('code').eq('user_id', auth.userId),
   ]);
 
-  const acceptedDates = new Set((propRes.data ?? []).map((p) => p.date));
-  const activities: GoalActivityRecord[] = [];
-  for (const s of sessRes.data ?? []) {
-    activities.push({
-      userId: s.user_id,
-      date: s.date,
-      kind: 'strength',
-      minutes: s.active_minutes ?? 0,
-      distanceKm: 0,
-      isActiveDay: true,
-      isSharedDayAccepted: acceptedDates.has(s.date),
-    });
-  }
-  for (const sl of sportRes.data ?? []) {
-    activities.push({
-      userId: sl.user_id,
-      date: sl.date,
-      kind: 'sport',
-      minutes: sl.minutes,
-      distanceKm: 0,
-      isActiveDay: sl.minutes >= 15,
-      isSharedDayAccepted: acceptedDates.has(sl.date),
-    });
-  }
-  for (const cl of cardioRes.data ?? []) {
-    activities.push({
-      userId: cl.user_id,
-      date: cl.date,
-      kind: 'cardio',
-      minutes: cl.minutes,
-      distanceKm: cl.distance_km !== null ? Number(cl.distance_km) : 0,
-      isActiveDay: cl.minutes >= 15,
-      isSharedDayAccepted: acceptedDates.has(cl.date),
-    });
-  }
+  const activities = streakInfo.activities;
 
   const newlyAchievedGoals: string[] = [];
   let achievedGoalsCount = 0;
@@ -304,7 +303,7 @@ export async function evaluateGoalsAndAchievements(
     }
   }
 
-  const mySessions = (sessRes.data ?? []).filter((s) => s.user_id === auth.userId);
+  const mySessions = streakInfo.myCompletedSessions;
   const hasEarlyMorningSession = mySessions.some(
     (s) => localTimeHHMM(s.started_at, auth.couple.timezone) < '07:00'
   );

@@ -1,23 +1,31 @@
 import { redirect } from 'next/navigation';
 import { ProfileSettingsClient } from '@/components/settings/ProfileSettingsClient';
-import { getSettings } from '@/server/queries/settings';
+import { requireUser } from '@/server/auth';
+import { getDefaultServerContext } from '@/server/context';
 
 export default async function ProfileSettingsPage() {
-  const s = await getSettings();
-  if (!s) redirect('/login');
+  const ctx = await getDefaultServerContext();
+  const authRes = await requireUser(ctx);
+  if (!authRes.ok) redirect('/login');
+  const { profile, partner, userId } = authRes.data;
+  const { data: nutr } = await ctx.supabase
+    .from('nutrition_settings')
+    .select('kcal_goal')
+    .eq('user_id', userId)
+    .maybeSingle();
   return (
     <ProfileSettingsClient
       initial={{
-        displayName: s.profile.display_name,
-        avatarEmoji: s.profile.avatar_emoji,
-        accentColor: s.profile.accent_color,
-        weightUnit: s.profile.weight_unit,
-        theme: s.profile.theme,
-        waterGoalMl: s.profile.water_goal_ml,
-        autoCardio: s.profile.auto_cardio,
+        displayName: profile.display_name,
+        avatarEmoji: profile.avatar_emoji,
+        accentColor: profile.accent_color,
+        weightUnit: profile.weight_unit,
+        theme: profile.theme,
+        waterGoalMl: profile.water_goal_ml,
+        autoCardio: profile.auto_cardio,
       }}
-      partnerColor={s.partner?.accent_color ?? null}
-      initialKcalGoal={s.kcalGoal}
+      partnerColor={partner?.accent_color ?? null}
+      initialKcalGoal={nutr?.kcal_goal ?? null}
     />
   );
 }

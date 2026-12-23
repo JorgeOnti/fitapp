@@ -1,6 +1,6 @@
 import 'server-only';
 import { localDate } from '@/domain/dates';
-import { goalProgress, type GoalActivityRecord, type GoalProgressResult } from '@/domain/goals';
+import { goalProgress, type GoalProgressResult } from '@/domain/goals';
 import type { Tables } from '@/types/database';
 import { requireUser } from '../auth';
 import { getDefaultServerContext, type ServerContext } from '../context';
@@ -140,68 +140,16 @@ export async function getGoals(ctxOverride?: ServerContext): Promise<GoalView[] 
   const auth = authRes.data;
 
   const today = localDate(ctx.now(), auth.couple.timezone);
-  const memberIds = auth.partner ? [auth.userId, auth.partner.id] : [auth.userId];
   const partnerId = auth.partner?.id ?? auth.userId;
 
-  const [goalsRes, sessRes, sportRes, cardioRes, propRes, streakInfo] = await Promise.all([
+  const [goalsRes, streakInfo] = await Promise.all([
     ctx.supabase
       .from('team_goals')
       .select('*')
       .eq('couple_id', auth.couple.id)
       .order('created_at', { ascending: false }),
-    ctx.supabase
-      .from('workout_sessions')
-      .select('user_id, date, active_minutes')
-      .in('user_id', memberIds)
-      .in('status', ['completed', 'auto_closed']),
-    ctx.supabase.from('sport_logs').select('user_id, date, minutes').in('user_id', memberIds),
-    ctx.supabase
-      .from('cardio_logs')
-      .select('user_id, date, minutes, distance_km')
-      .in('user_id', memberIds),
-    ctx.supabase
-      .from('shared_day_proposals')
-      .select('date')
-      .eq('couple_id', auth.couple.id)
-      .eq('status', 'accepted'),
     loadSharedStreakSummary(ctx, auth, today),
   ]);
-
-  const acceptedDates = new Set((propRes.data ?? []).map((p) => p.date));
-  const activities: GoalActivityRecord[] = [];
-  for (const s of sessRes.data ?? []) {
-    activities.push({
-      userId: s.user_id,
-      date: s.date,
-      kind: 'strength',
-      minutes: s.active_minutes ?? 0,
-      distanceKm: 0,
-      isActiveDay: true,
-      isSharedDayAccepted: acceptedDates.has(s.date),
-    });
-  }
-  for (const sl of sportRes.data ?? []) {
-    activities.push({
-      userId: sl.user_id,
-      date: sl.date,
-      kind: 'sport',
-      minutes: sl.minutes,
-      distanceKm: 0,
-      isActiveDay: sl.minutes >= 15,
-      isSharedDayAccepted: acceptedDates.has(sl.date),
-    });
-  }
-  for (const cl of cardioRes.data ?? []) {
-    activities.push({
-      userId: cl.user_id,
-      date: cl.date,
-      kind: 'cardio',
-      minutes: cl.minutes,
-      distanceKm: cl.distance_km !== null ? Number(cl.distance_km) : 0,
-      isActiveDay: cl.minutes >= 15,
-      isSharedDayAccepted: acceptedDates.has(cl.date),
-    });
-  }
 
   return (goalsRes.data ?? []).map((g) => ({
     ...g,
@@ -212,7 +160,7 @@ export async function getGoals(ctxOverride?: ServerContext): Promise<GoalView[] 
         periodStart: g.period_start,
         periodEnd: g.period_end,
       },
-      activities,
+      streakInfo.activities,
       auth.userId,
       partnerId,
       streakInfo.sharedCurrent

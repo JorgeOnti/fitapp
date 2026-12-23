@@ -91,9 +91,12 @@ export async function processSyncBatch(
 
   const results: SyncOpResult[] = [];
   const touchedSessionIds = new Set<string>();
+  const ops = parsed.data.ops;
 
-  for (let i = 0; i < parsed.data.ops.length; i++) {
-    const op = parsed.data.ops[i]!;
+  const execSingleOp = async (
+    op: (typeof ops)[number],
+    index: number
+  ): Promise<SyncOpResult> => {
     try {
       if (op.op === 'upsert_session') {
         const { error } = await ctx.supabase.from('workout_sessions').upsert(
@@ -109,8 +112,9 @@ export async function processSyncBatch(
           },
           { onConflict: 'id' }
         );
-        results.push(error ? { index: i, ok: false, error: 'INTERNAL' } : { index: i, ok: true });
-      } else if (op.op === 'upsert_session_exercise') {
+        return error ? { index, ok: false, error: 'INTERNAL' } : { index, ok: true };
+      }
+      if (op.op === 'upsert_session_exercise') {
         const { error } = await ctx.supabase.from('session_exercises').upsert(
           {
             id: op.id,
@@ -126,8 +130,9 @@ export async function processSyncBatch(
           { onConflict: 'id' }
         );
         if (!error) touchedSessionIds.add(op.sessionId);
-        results.push(error ? { index: i, ok: false, error: 'INTERNAL' } : { index: i, ok: true });
-      } else if (op.op === 'upsert_set') {
+        return error ? { index, ok: false, error: 'INTERNAL' } : { index, ok: true };
+      }
+      if (op.op === 'upsert_set') {
         const weightKg =
           op.weightInput !== null && op.unit !== null ? toKg(op.weightInput, op.unit) : null;
         const { error } = await ctx.supabase.from('sets').upsert(
@@ -148,8 +153,9 @@ export async function processSyncBatch(
           { onConflict: 'id' }
         );
         if (!error) touchedSessionIds.add(op.sessionId);
-        results.push(error ? { index: i, ok: false, error: 'INTERNAL' } : { index: i, ok: true });
-      } else if (op.op === 'delete_set') {
+        return error ? { index, ok: false, error: 'INTERNAL' } : { index, ok: true };
+      }
+      if (op.op === 'delete_set') {
         const { data: existing } = await ctx.supabase
           .from('sets')
           .select('session_id')
@@ -160,8 +166,9 @@ export async function processSyncBatch(
           touchedSessionIds.add(existing.session_id);
           await ctx.supabase.from('sets').delete().eq('id', op.id).eq('user_id', auth.data.userId);
         }
-        results.push({ index: i, ok: true });
-      } else if (op.op === 'delete_session_exercise') {
+        return { index, ok: true };
+      }
+      if (op.op === 'delete_session_exercise') {
         const { data: existing } = await ctx.supabase
           .from('session_exercises')
           .select('session_id')
@@ -176,8 +183,9 @@ export async function processSyncBatch(
             .eq('id', op.id)
             .eq('user_id', auth.data.userId);
         }
-        results.push({ index: i, ok: true });
-      } else if (op.op === 'log_cardio') {
+        return { index, ok: true };
+      }
+      if (op.op === 'log_cardio') {
         const res = await logCardioService(ctx, {
           id: op.id,
           sessionId: op.sessionId,
@@ -189,23 +197,139 @@ export async function processSyncBatch(
           note: null,
         });
         if (res.ok && op.sessionId) touchedSessionIds.add(op.sessionId);
-        results.push(res.ok ? { index: i, ok: true } : { index: i, ok: false, error: res.error.code });
-      } else if (op.op === 'delete_cardio') {
-        const { data: existing } = await ctx.supabase
-          .from('cardio_logs')
-          .select('session_id')
-          .eq('id', op.id)
-          .eq('user_id', auth.data.userId)
-          .maybeSingle();
-        if (existing) {
-          if (existing.session_id) touchedSessionIds.add(existing.session_id);
-          await deleteLogService(ctx, { kind: 'cardio', id: op.id });
-        }
-        results.push({ index: i, ok: true });
+        return res.ok ? { index, ok: true } : { index, ok: false, error: res.error.code };
       }
+      const { data: existing } = await ctx.supabase
+        .from('cardio_logs')
+        .select('session_id')
+        .eq('id', op.id)
+        .eq('user_id', auth.data.userId)
+        .maybeSingle();
+      if (existing) {
+        if (existing.session_id) touchedSessionIds.add(existing.session_id);
+        await deleteLogService(ctx, { kind: 'cardio', id: op.id });
+      }
+      return { index, ok: true };
     } catch {
-      results.push({ index: i, ok: false, error: 'INTERNAL' });
+      return { index, ok: false, error: 'INTERNAL' };
     }
+  };
+
+  for (let i = 0; i < ops.length; ) {
+    const first = ops[i]!;
+    if (
+      first.op === 'upsert_session' ||
+      first.op === 'upsert_session_exercise' ||
+      first.op === 'upsert_set'
+    ) {
+      const seenIds = new Set<string>();
+      const seenSetKeys = new Set<string>();
+      const chunk: { op: (typeof ops)[number]; index: number }[] = [];
+
+      while (i < ops.length) {
+        const candidate = ops[i]!;
+        if (candidate.op !== first.op) break;
+        if (seenIds.has(candidate.id)) break;
+        if (candidate.op === 'upsert_set') {
+          const setKey = `${candidate.sessionExerciseId}:${candidate.setIndex}`;
+          if (seenSetKeys.has(setKey)) break;
+          seenSetKeys.add(setKey);
+        }
+        seenIds.add(candidate.id);
+        chunk.push({ op: candidate, index: i });
+        i += 1;
+      }
+
+      if (chunk.length === 1) {
+        results.push(await execSingleOp(chunk[0]!.op, chunk[0]!.index));
+        continue;
+      }
+
+      try {
+        let bulkError: unknown = null;
+        if (first.op === 'upsert_session') {
+          const rows = chunk.map(({ op }) => {
+            const s = op as Extract<(typeof ops)[number], { op: 'upsert_session' }>;
+            return {
+              id: s.id,
+              user_id: auth.data.userId,
+              plan_day_id: s.planDayId,
+              date: s.date,
+              title: s.title,
+              template: s.template,
+              is_light: s.isLight,
+              started_at: s.startedAt,
+            };
+          });
+          const { error } = await ctx.supabase.from('workout_sessions').upsert(rows, { onConflict: 'id' });
+          bulkError = error;
+        } else if (first.op === 'upsert_session_exercise') {
+          const rows = chunk.map(({ op }) => {
+            const se = op as Extract<(typeof ops)[number], { op: 'upsert_session_exercise' }>;
+            return {
+              id: se.id,
+              session_id: se.sessionId,
+              user_id: auth.data.userId,
+              exercise_id: se.exerciseId,
+              position: se.position,
+              planned_sets: se.plannedSets,
+              reps_min: se.repsMin,
+              reps_max: se.repsMax,
+              rest_seconds: se.restSeconds,
+            };
+          });
+          const { error } = await ctx.supabase.from('session_exercises').upsert(rows, { onConflict: 'id' });
+          bulkError = error;
+          if (!error) {
+            for (const row of rows) touchedSessionIds.add(row.session_id);
+          }
+        } else {
+          const rows = chunk.map(({ op }) => {
+            const st = op as Extract<(typeof ops)[number], { op: 'upsert_set' }>;
+            const weightKg =
+              st.weightInput !== null && st.unit !== null ? toKg(st.weightInput, st.unit) : null;
+            return {
+              id: st.id,
+              session_exercise_id: st.sessionExerciseId,
+              session_id: st.sessionId,
+              user_id: auth.data.userId,
+              set_index: st.setIndex,
+              weight_kg: weightKg,
+              input_value: st.weightInput,
+              input_unit: st.unit,
+              reps: st.reps,
+              seconds: st.seconds,
+              is_warmup: st.isWarmup,
+              completed_at: st.completedAt,
+            };
+          });
+          const { error } = await ctx.supabase.from('sets').upsert(rows, { onConflict: 'id' });
+          bulkError = error;
+          if (!error) {
+            for (const row of rows) touchedSessionIds.add(row.session_id);
+          }
+        }
+
+        if (!bulkError) {
+          for (const item of chunk) {
+            results.push({ index: item.index, ok: true });
+          }
+        } else {
+          // Fallback por operación para preservar reporte de error exacto por índice.
+          for (const item of chunk) {
+            results.push(await execSingleOp(item.op, item.index));
+          }
+        }
+      } catch {
+        for (const item of chunk) {
+          results.push(await execSingleOp(item.op, item.index));
+        }
+      }
+      continue;
+    }
+
+    results.push(await execSingleOp(first, i));
+    i += 1;
   }
 
   // Si alguna operación modificó una sesión ya completada, recalcular volumen, kcal y PRs.

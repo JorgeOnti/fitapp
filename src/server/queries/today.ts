@@ -3,12 +3,12 @@ import { estimatedIntake } from '@/domain/calories';
 import { addDaysISO, isoDow, localDate, localTimeHHMM, weekStartOf } from '@/domain/dates';
 import { suggestSharedDay, type SharedDaySuggestion } from '@/domain/generator/shared-day';
 import { pickMessage, resolveContext } from '@/domain/motivation';
-import type { IsoDow } from '@/domain/types';
+import type { IsoDow, PlannedDay, TemplateId } from '@/domain/types';
 import type { Database, Tables } from '@/types/database';
 import { requireUser, type AuthenticatedContext } from '../auth';
-import { getDefaultServerContext, type ServerContext } from '../context';
+import { clearContextMemo, getDefaultServerContext, type ServerContext } from '../context';
 import { loadSharedStreakSummary } from '../services/goals';
-import { loadPartnerAvailability, loadPlannedDaysDomain, parseSurveySports } from '../services/helpers';
+import { loadPartnerAvailability, parseSurveySports } from '../services/helpers';
 import { autoCloseStaleSessions, ensureWeekPlan } from '../services/lazy';
 import type { ScopedBlock } from '../types';
 
@@ -104,38 +104,34 @@ function feedTypeToReactionTarget(
   }
 }
 
-export async function getToday(ctxOverride?: ServerContext): Promise<TodayData | null> {
-  const ctx = ctxOverride ?? (await getDefaultServerContext());
-  const authRes = await requireUser(ctx);
-  if (!authRes.ok) return null;
-  const auth = authRes.data;
+interface TodayDates {
+  now: Date;
+  today: string;
+  hourLocal: number;
+  dow: IsoDow;
+  weekStart: string;
+  weekEnd: string;
+  nextWeekStart: string;
+  monthPrefix: string;
+  last24hIso: string;
+}
 
-  // Tareas perezosas: auto-plan semanal y cierre de sesiones olvidadas (> 3 h).
-  const [ensureRes, autoClosedIds] = await Promise.all([
-    ensureWeekPlan(ctx, auth),
-    autoCloseStaleSessions(ctx, auth),
-  ]);
-
-  const now = ctx.now();
-  const today = localDate(now, auth.couple.timezone);
-  const hhmm = localTimeHHMM(now, auth.couple.timezone);
-  const hourLocal = Number(hhmm.slice(0, 2));
-  const dow = isoDow(today);
-  const weekStart = weekStartOf(today);
-  const nextWeekStart = addDaysISO(weekStart, 7);
-  const monthPrefix = today.slice(0, 7);
-  const last24hIso = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
-
+async function loadTodaySnapshot(ctx: ServerContext, auth: AuthenticatedContext, d: TodayDates) {
   const partnerId = auth.partner?.id ?? null;
+  const memberIds = partnerId ? [auth.userId, partnerId] : [auth.userId];
+  const canReadPartnerWellbeing = Boolean(partnerId && auth.partnerPrivacy?.share_wellbeing);
+  const canReadPartnerFood = Boolean(partnerId && auth.partnerPrivacy?.share_food);
+  const canReadPartnerHealth = Boolean(partnerId && auth.partnerPrivacy?.share_health_notes);
 
   const [
+    existingPlanRes,
+    openSessionsRes,
     surveyThisRes,
     surveyNextRes,
-    todayPlanRes,
+    weekPlanDaysRes,
     todaySessRes,
     todaySportRes,
     todayCardioRes,
-    wildRes,
     wellbeingRes,
     foodRes,
     healthNoteRes,
@@ -148,30 +144,44 @@ export async function getToday(ctxOverride?: ServerContext): Promise<TodayData |
     sharedPropRes,
     partnerAvail,
     partnerFeedRes,
+    pWellRes,
+    pFoodRes,
+    pHealthRes,
   ] = await Promise.all([
+    ctx.supabase
+      .from('weekly_plans')
+      .select('id')
+      .eq('user_id', auth.userId)
+      .eq('week_start', d.weekStart)
+      .maybeSingle(),
+    ctx.supabase
+      .from('workout_sessions')
+      .select('id, started_at')
+      .eq('user_id', auth.userId)
+      .eq('status', 'in_progress'),
     ctx.supabase
       .from('weekly_surveys')
       .select('id, available_days, sports')
       .eq('user_id', auth.userId)
-      .eq('week_start', weekStart)
+      .eq('week_start', d.weekStart)
       .maybeSingle(),
     ctx.supabase
       .from('weekly_surveys')
       .select('id')
       .eq('user_id', auth.userId)
-      .eq('week_start', nextWeekStart)
+      .eq('week_start', d.nextWeekStart)
       .maybeSingle(),
     ctx.supabase
       .from('plan_days')
-      .select('*')
-      .eq('user_id', auth.userId)
-      .eq('date', today)
-      .maybeSingle(),
+      .select('*, plan_exercises(id), plan_cardio_blocks(*)')
+      .in('user_id', memberIds)
+      .gte('date', d.weekStart)
+      .lte('date', d.weekEnd),
     ctx.supabase
       .from('workout_sessions')
       .select('*')
       .eq('user_id', auth.userId)
-      .eq('date', today)
+      .eq('date', d.today)
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle(),
@@ -179,35 +189,29 @@ export async function getToday(ctxOverride?: ServerContext): Promise<TodayData |
       .from('sport_logs')
       .select('*')
       .eq('user_id', auth.userId)
-      .eq('date', today),
+      .eq('date', d.today),
     ctx.supabase
       .from('cardio_logs')
       .select('*')
       .eq('user_id', auth.userId)
-      .eq('date', today),
-    ctx.supabase
-      .from('wildcards')
-      .select('*')
-      .eq('user_id', auth.userId)
-      .gte('date', `${monthPrefix}-01`)
-      .lte('date', `${monthPrefix}-31`),
+      .eq('date', d.today),
     ctx.supabase
       .from('checkin_wellbeing')
       .select('*')
       .eq('user_id', auth.userId)
-      .eq('date', today)
+      .eq('date', d.today)
       .maybeSingle(),
     ctx.supabase
       .from('checkin_food')
       .select('*')
       .eq('user_id', auth.userId)
-      .eq('date', today)
+      .eq('date', d.today)
       .maybeSingle(),
     ctx.supabase
       .from('health_notes')
       .select('*')
       .eq('user_id', auth.userId)
-      .eq('date', today)
+      .eq('date', d.today)
       .maybeSingle(),
     ctx.supabase
       .from('nutrition_settings')
@@ -225,7 +229,7 @@ export async function getToday(ctxOverride?: ServerContext): Promise<TodayData |
       .from('personal_records')
       .select('id')
       .eq('user_id', auth.userId)
-      .gte('achieved_at', last24hIso)
+      .gte('achieved_at', d.last24hIso)
       .limit(1),
     partnerId
       ? ctx.supabase
@@ -238,14 +242,14 @@ export async function getToday(ctxOverride?: ServerContext): Promise<TodayData |
       .from('message_views')
       .select('message_id, shown_on')
       .eq('recipient_id', auth.userId),
-    loadSharedStreakSummary(ctx, auth, today),
+    loadSharedStreakSummary(ctx, auth, d.today),
     ctx.supabase
       .from('shared_day_proposals')
       .select('*')
       .eq('couple_id', auth.couple.id)
-      .eq('week_start', weekStart)
+      .eq('week_start', d.weekStart)
       .eq('status', 'proposed'),
-    loadPartnerAvailability(ctx, partnerId, weekStart),
+    loadPartnerAvailability(ctx, partnerId, d.weekStart),
     partnerId
       ? ctx.supabase
           .from('feed_events')
@@ -256,30 +260,151 @@ export async function getToday(ctxOverride?: ServerContext): Promise<TodayData |
           .limit(1)
           .maybeSingle()
       : Promise.resolve({ data: null as FeedEventRow | null }),
+    canReadPartnerWellbeing && partnerId
+      ? ctx.supabase
+          .from('checkin_wellbeing')
+          .select('energy, sleep, body, water_ml')
+          .eq('user_id', partnerId)
+          .eq('date', d.today)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+    canReadPartnerFood && partnerId
+      ? ctx.supabase
+          .from('checkin_food')
+          .select('preset')
+          .eq('user_id', partnerId)
+          .eq('date', d.today)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+    canReadPartnerHealth && partnerId
+      ? ctx.supabase
+          .from('health_notes')
+          .select('note')
+          .eq('user_id', partnerId)
+          .eq('date', d.today)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
   ]);
 
-  let todayPlan: TodayData['todayPlan'] = null;
-  if (todayPlanRes.data) {
-    const [exCountRes, cbRes] = await Promise.all([
-      ctx.supabase
-        .from('plan_exercises')
-        .select('id', { count: 'exact', head: true })
-        .eq('plan_day_id', todayPlanRes.data.id),
-      ctx.supabase
-        .from('plan_cardio_blocks')
-        .select('*')
-        .eq('plan_day_id', todayPlanRes.data.id),
+  return {
+    existingPlanRes,
+    openSessionsRes,
+    surveyThisRes,
+    surveyNextRes,
+    weekPlanDaysRes,
+    todaySessRes,
+    todaySportRes,
+    todayCardioRes,
+    wellbeingRes,
+    foodRes,
+    healthNoteRes,
+    nutrRes,
+    lastWeightRes,
+    pr24hRes,
+    partnerMsgsRes,
+    msgViewsRes,
+    streakInfo,
+    sharedPropRes,
+    partnerAvail,
+    partnerFeedRes,
+    pWellRes,
+    pFoodRes,
+    pHealthRes,
+  };
+}
+
+export async function getToday(ctxOverride?: ServerContext): Promise<TodayData | null> {
+  const ctx = ctxOverride ?? (await getDefaultServerContext());
+  const authRes = await requireUser(ctx);
+  if (!authRes.ok) return null;
+  const auth = authRes.data;
+
+  const now = ctx.now();
+  const today = localDate(now, auth.couple.timezone);
+  const hhmm = localTimeHHMM(now, auth.couple.timezone);
+  const hourLocal = Number(hhmm.slice(0, 2));
+  const dow = isoDow(today);
+  const weekStart = weekStartOf(today);
+  const weekEnd = addDaysISO(weekStart, 6);
+  const nextWeekStart = addDaysISO(weekStart, 7);
+  const monthPrefix = today.slice(0, 7);
+  const last24hIso = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+  const dates: TodayDates = {
+    now,
+    today,
+    hourLocal,
+    dow,
+    weekStart,
+    weekEnd,
+    nextWeekStart,
+    monthPrefix,
+    last24hIso,
+  };
+
+  let snap = await loadTodaySnapshot(ctx, auth, dates);
+
+  // Tareas perezosas: ejecutar solo cuando realmente falta plan o hay sesiones abiertas.
+  const needsEnsurePlan = !snap.existingPlanRes.data;
+  const needsAutoClose = (snap.openSessionsRes.data ?? []).length > 0;
+  let autoGeneratedPlan = false;
+  let autoClosedIds: string[] = [];
+
+  if (needsEnsurePlan || needsAutoClose) {
+    const [ensureRes, closedIds] = await Promise.all([
+      needsEnsurePlan ? ensureWeekPlan(ctx, auth) : Promise.resolve({ autoGenerated: false, weekStart }),
+      needsAutoClose ? autoCloseStaleSessions(ctx, auth) : Promise.resolve([] as string[]),
     ]);
+    autoGeneratedPlan = ensureRes.autoGenerated;
+    autoClosedIds = closedIds;
+    if (autoGeneratedPlan || autoClosedIds.length > 0) {
+      clearContextMemo(ctx);
+      snap = await loadTodaySnapshot(ctx, auth, dates);
+    }
+  }
+
+  const {
+    surveyThisRes,
+    surveyNextRes,
+    weekPlanDaysRes,
+    todaySessRes,
+    todaySportRes,
+    todayCardioRes,
+    wellbeingRes,
+    foodRes,
+    healthNoteRes,
+    nutrRes,
+    lastWeightRes,
+    pr24hRes,
+    partnerMsgsRes,
+    msgViewsRes,
+    streakInfo,
+    sharedPropRes,
+    partnerAvail,
+    partnerFeedRes,
+    pWellRes,
+    pFoodRes,
+    pHealthRes,
+  } = snap;
+
+  const partnerId = auth.partner?.id ?? null;
+  const weekPlanDays = weekPlanDaysRes.data ?? [];
+  const todayPlanRow = weekPlanDays.find((row) => row.user_id === auth.userId && row.date === today) ?? null;
+
+  let todayPlan: TodayData['todayPlan'] = null;
+  if (todayPlanRow) {
+    const { plan_exercises, plan_cardio_blocks, ...planDayCols } = todayPlanRow;
     todayPlan = {
-      ...todayPlanRes.data,
-      exercisesCount: exCountRes.count ?? 0,
-      cardioBlocks: cbRes.data ?? [],
+      ...planDayCols,
+      exercisesCount: (plan_exercises ?? []).length,
+      cardioBlocks: plan_cardio_blocks ?? [],
     };
   }
 
-  const todayWildcard = (wildRes.data ?? []).find((w) => w.date === today) ?? null;
-  const usedInMonth = (wildRes.data ?? []).length;
-  const wildcardsRemaining = Math.max(0, auth.couple.wildcards_per_month - usedInMonth);
+  const monthWildcards = streakInfo.myWildcards.filter(
+    (w) => w.date >= `${monthPrefix}-01` && w.date <= `${monthPrefix}-31`
+  );
+  const todayWildcard = monthWildcards.find((w) => w.date === today) ?? null;
+  const wildcardsRemaining = Math.max(0, auth.couple.wildcards_per_month - monthWildcards.length);
 
   const burnedFromSession =
     todaySessRes.data?.status === 'completed' || todaySessRes.data?.status === 'auto_closed'
@@ -336,13 +461,28 @@ export async function getToday(ctxOverride?: ServerContext): Promise<TodayData |
     }
   );
 
-  // Sugerencia de día compartido.
+  // Sugerencia de día compartido (reutiliza plan_days ya cargados en memoria).
   let sharedDaySuggestion: SharedDaySuggestion | null = null;
   if (surveyThisRes.data && partnerAvail && partnerId) {
-    const [myPlanDomain, partnerPlanDomain] = await Promise.all([
-      loadPlannedDaysDomain(ctx, auth.userId, weekStart),
-      loadPlannedDaysDomain(ctx, partnerId, weekStart),
-    ]);
+    const toMinimalPlannedDay = (row: (typeof weekPlanDays)[number]): PlannedDay => ({
+      date: row.date,
+      dow: isoDow(row.date),
+      kind: row.kind,
+      template: row.template as TemplateId | null,
+      title: row.title,
+      sportId: row.sport_id,
+      estimatedMinutes: row.estimated_minutes,
+      exercises: [],
+      cardioBlocks: [],
+    });
+    const myPlanDomain = weekPlanDays
+      .filter((row) => row.user_id === auth.userId)
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map(toMinimalPlannedDay);
+    const partnerPlanDomain = weekPlanDays
+      .filter((row) => row.user_id === partnerId)
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map(toMinimalPlannedDay);
     const mySports = parseSurveySports(surveyThisRes.data.sports);
     sharedDaySuggestion = suggestSharedDay(
       myPlanDomain,
@@ -361,39 +501,14 @@ export async function getToday(ctxOverride?: ServerContext): Promise<TodayData |
   if (auth.partner && auth.partnerPrivacy) {
     const lastEvent = partnerFeedRes.data ?? null;
     const reactionTarget = lastEvent ? feedTypeToReactionTarget(lastEvent.type) : null;
-    const [lastReactionsRes, pWellRes, pFoodRes, pHealthRes] = await Promise.all([
+    const lastReactionsRes =
       lastEvent && reactionTarget && lastEvent.ref_id
-        ? ctx.supabase
+        ? await ctx.supabase
             .from('reactions')
             .select('*')
             .eq('target_type', reactionTarget)
             .eq('target_id', lastEvent.ref_id)
-        : Promise.resolve({ data: [] as ReactionRow[] }),
-      auth.partnerPrivacy.share_wellbeing
-        ? ctx.supabase
-            .from('checkin_wellbeing')
-            .select('energy, sleep, body, water_ml')
-            .eq('user_id', auth.partner.id)
-            .eq('date', today)
-            .maybeSingle()
-        : Promise.resolve({ data: null }),
-      auth.partnerPrivacy.share_food
-        ? ctx.supabase
-            .from('checkin_food')
-            .select('preset')
-            .eq('user_id', auth.partner.id)
-            .eq('date', today)
-            .maybeSingle()
-        : Promise.resolve({ data: null }),
-      auth.partnerPrivacy.share_health_notes
-        ? ctx.supabase
-            .from('health_notes')
-            .select('note')
-            .eq('user_id', auth.partner.id)
-            .eq('date', today)
-            .maybeSingle()
-        : Promise.resolve({ data: null }),
-    ]);
+        : { data: [] as ReactionRow[] };
 
     partnerSummary = {
       profile: {
@@ -423,7 +538,7 @@ export async function getToday(ctxOverride?: ServerContext): Promise<TodayData |
     weekStart,
     isMonday: dow === 1,
     isSundayEvening: dow === 7 && hourLocal >= 17,
-    autoGeneratedPlan: ensureRes.autoGenerated,
+    autoGeneratedPlan,
     autoClosedSessionIds: autoClosedIds,
     hasSurveyThisWeek: Boolean(surveyThisRes.data),
     hasNextWeekSurvey: Boolean(surveyNextRes.data),

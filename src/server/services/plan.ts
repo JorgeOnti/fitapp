@@ -227,29 +227,32 @@ export async function reorderPlanExercisesService(
   const auth = await requireUser(ctx);
   if (!auth.ok) return auth;
 
-  // Primer pase: mover a posiciones temporales para evitar colisión en unique (plan_day_id, position).
-  for (let i = 0; i < input.orderedIds.length; i++) {
-    await ctx.supabase
-      .from('plan_exercises')
-      .update({ position: 1000 + i })
-      .eq('id', input.orderedIds[i]!)
-      .eq('plan_day_id', input.planDayId)
-      .eq('user_id', auth.data.userId);
-  }
-  for (let i = 0; i < input.orderedIds.length; i++) {
-    await ctx.supabase
-      .from('plan_exercises')
-      .update({ position: i + 1 })
-      .eq('id', input.orderedIds[i]!)
-      .eq('plan_day_id', input.planDayId)
-      .eq('user_id', auth.data.userId);
-  }
-
-  await ctx.supabase
-    .from('plan_days')
-    .update({ manually_edited: true })
-    .eq('id', input.planDayId)
-    .eq('user_id', auth.data.userId);
+  // Primer pase: mover a posiciones temporales en paralelo para evitar colisión en unique (plan_day_id, position).
+  await Promise.all(
+    input.orderedIds.map((id, i) =>
+      ctx.supabase
+        .from('plan_exercises')
+        .update({ position: 1000 + i })
+        .eq('id', id)
+        .eq('plan_day_id', input.planDayId)
+        .eq('user_id', auth.data.userId)
+    )
+  );
+  await Promise.all([
+    ...input.orderedIds.map((id, i) =>
+      ctx.supabase
+        .from('plan_exercises')
+        .update({ position: i + 1 })
+        .eq('id', id)
+        .eq('plan_day_id', input.planDayId)
+        .eq('user_id', auth.data.userId)
+    ),
+    ctx.supabase
+      .from('plan_days')
+      .update({ manually_edited: true })
+      .eq('id', input.planDayId)
+      .eq('user_id', auth.data.userId),
+  ]);
 
   ctx.revalidate('/plan');
   return ok({ reordered: true });
@@ -331,33 +334,34 @@ export async function movePlanDayService(
     ctx.supabase.from('plan_cardio_blocks').select('id').eq('plan_day_id', target.id),
   ]);
 
-  await ctx.supabase
-    .from('plan_days')
-    .update({
-      kind: target.kind,
-      template: target.template,
-      title: target.title,
-      sport_id: target.sport_id,
-      estimated_minutes: target.estimated_minutes,
-      manually_edited: true,
-    })
-    .eq('id', source.id)
-    .eq('user_id', auth.data.userId);
+  await Promise.all([
+    ctx.supabase
+      .from('plan_days')
+      .update({
+        kind: target.kind,
+        template: target.template,
+        title: target.title,
+        sport_id: target.sport_id,
+        estimated_minutes: target.estimated_minutes,
+        manually_edited: true,
+      })
+      .eq('id', source.id)
+      .eq('user_id', auth.data.userId),
+    ctx.supabase
+      .from('plan_days')
+      .update({
+        kind: source.kind,
+        template: source.template,
+        title: source.title,
+        sport_id: source.sport_id,
+        estimated_minutes: source.estimated_minutes,
+        manually_edited: true,
+      })
+      .eq('id', target.id)
+      .eq('user_id', auth.data.userId),
+  ]);
 
-  await ctx.supabase
-    .from('plan_days')
-    .update({
-      kind: source.kind,
-      template: source.template,
-      title: source.title,
-      sport_id: source.sport_id,
-      estimated_minutes: source.estimated_minutes,
-      manually_edited: true,
-    })
-    .eq('id', target.id)
-    .eq('user_id', auth.data.userId);
-
-  // Mover hijos: src -> target, tgt -> source (posiciones desplazadas primero).
+  // Mover hijos: src -> target, tgt -> source (plan_exercises secuencial para evitar colisiones en unique (plan_day_id, position)).
   const srcExIds = (srcEx.data ?? []).map((r) => r.id);
   const tgtExIds = (tgtEx.data ?? []).map((r) => r.id);
   if (srcExIds.length > 0) {
@@ -368,12 +372,14 @@ export async function movePlanDayService(
   }
   const srcCbIds = (srcCb.data ?? []).map((r) => r.id);
   const tgtCbIds = (tgtCb.data ?? []).map((r) => r.id);
-  if (srcCbIds.length > 0) {
-    await ctx.supabase.from('plan_cardio_blocks').update({ plan_day_id: target.id }).in('id', srcCbIds);
-  }
-  if (tgtCbIds.length > 0) {
-    await ctx.supabase.from('plan_cardio_blocks').update({ plan_day_id: source.id }).in('id', tgtCbIds);
-  }
+  await Promise.all([
+    srcCbIds.length > 0
+      ? ctx.supabase.from('plan_cardio_blocks').update({ plan_day_id: target.id }).in('id', srcCbIds)
+      : Promise.resolve(),
+    tgtCbIds.length > 0
+      ? ctx.supabase.from('plan_cardio_blocks').update({ plan_day_id: source.id }).in('id', tgtCbIds)
+      : Promise.resolve(),
+  ]);
 
   ctx.revalidate('/plan');
   ctx.revalidate('/');

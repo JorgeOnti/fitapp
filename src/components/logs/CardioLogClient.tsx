@@ -66,7 +66,6 @@ export function CardioLogClient({
     if (res.ok) {
       showToast({ message: `Cardio guardado · ${res.data.kcal ? `≈ ${res.data.kcal} kcal` : '¡Bien!'}` });
       router.push('/');
-      router.refresh();
     } else {
       showToast({ message: res.error.message });
     }

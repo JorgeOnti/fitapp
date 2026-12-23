@@ -159,7 +159,6 @@ export function TodayClient({ data }: { data: TodayData }) {
     const res = await repeatLastSurvey(data.weekStart);
     if (res.ok) {
       router.push('/plan');
-      router.refresh();
     } else {
       showToast({ message: res.error.message });
     }
