@@ -1,6 +1,6 @@
 'use client';
 
-import { formatClockTime, type RestTimerState } from './rest-timer';
+import { type RestTimerState } from './rest-timer';
 import type { LocalExerciseState, LocalSessionState, LocalSetState } from './workout-store';
 
 const LIVE_TAG = 'workout-live';
@@ -19,6 +19,8 @@ export interface LiveWorkoutSnapshot {
   sessionTitle: string;
   startedAt: string;
   current: LiveSetInfo | null;
+  completedSets: number;
+  totalSets: number;
   restEndsAtMs: number | null;
   restTotalSeconds: number | null;
 }
@@ -52,11 +54,22 @@ export function nextPendingSet(session: LocalSessionState): LiveSetInfo | null {
 
 export function buildSnapshot(session: LocalSessionState, timer: RestTimerState | null): LiveWorkoutSnapshot {
   const activeTimer = timer && timer.sessionId === session.sessionId && timer.endsAtMs > Date.now() ? timer : null;
+  let totalSets = 0;
+  let completedSets = 0;
+  for (const ex of session.exercises) {
+    for (const s of ex.sets) {
+      if (s.isWarmup) continue;
+      totalSets += 1;
+      if (s.completed) completedSets += 1;
+    }
+  }
   return {
     sessionId: session.sessionId,
     sessionTitle: session.title,
     startedAt: session.startedAt,
     current: nextPendingSet(session),
+    completedSets,
+    totalSets,
     restEndsAtMs: activeTimer?.endsAtMs ?? null,
     restTotalSeconds: activeTimer?.totalSeconds ?? null,
   };
@@ -99,49 +112,6 @@ async function getRegistration(): Promise<ServiceWorkerRegistration | null> {
     return (await navigator.serviceWorker.getRegistration()) ?? null;
   } catch {
     return null;
-  }
-}
-
-type LiveNotificationOptions = NotificationOptions & {
-  renotify?: boolean;
-  actions?: { action: string; title: string }[];
-};
-
-/** Muestra (o reemplaza) la notificación fija del entreno en curso. */
-export async function showLiveNotification(snapshot: LiveWorkoutSnapshot): Promise<void> {
-  if (!notificationsAllowed()) return;
-  const reg = await getRegistration();
-  if (!reg) return;
-  const resting = snapshot.restEndsAtMs !== null && snapshot.restEndsAtMs > Date.now();
-  const title = resting
-    ? `⏸ Descanso · termina ${formatClockTime(snapshot.restEndsAtMs!)}`
-    : snapshot.current
-      ? `🏋️ ${snapshot.current.exerciseName}`
-      : `✅ ${snapshot.sessionTitle}`;
-  const body = resting
-    ? `Siguiente: ${describeSet(snapshot.current)}`
-    : snapshot.current
-      ? `${describeSet(snapshot.current)} · marca ✓ al terminar`
-      : 'Todo listo · toca para terminar';
-  const options: LiveNotificationOptions = {
-    body,
-    tag: LIVE_TAG,
-    icon: '/icons/icon-192.png',
-    badge: '/icons/icon-192.png',
-    silent: true,
-    requireInteraction: true,
-    data: { url: `/entreno/${snapshot.sessionId}`, sessionId: snapshot.sessionId, kind: LIVE_TAG },
-    actions: snapshot.current
-      ? [
-          { action: 'complete-set', title: '✓ Serie hecha' },
-          { action: 'open', title: 'Abrir' },
-        ]
-      : [{ action: 'open', title: 'Abrir' }],
-  };
-  try {
-    await reg.showNotification(title, options);
-  } catch {
-    // Algunos navegadores no permiten acciones; no es crítico.
   }
 }
 

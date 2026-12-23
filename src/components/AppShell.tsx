@@ -3,12 +3,20 @@
 import { BarChart3, Calendar, Dumbbell, Heart, Home, Plus, Scale, Sofa, Timer } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { ToastProvider, useToast } from '@/components/ui/Toast';
 import { LiveWorkoutBanner, type ActiveSessionInfo } from '@/components/workout/LiveWorkoutBanner';
 import { undoWildcard, useWildcard as applyWildcardAction } from '@/server/actions/daily-social';
 import { startSession } from '@/server/actions/workout';
+
+const BottomSlotContext = createContext<HTMLDivElement | null>(null);
+
+export function AppBottomSlot({ children }: { children: ReactNode }) {
+  const slot = useContext(BottomSlotContext);
+  return slot ? createPortal(children, slot) : null;
+}
 
 interface AppShellProps {
   today: string;
@@ -21,6 +29,32 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
   const router = useRouter();
   const { showToast } = useToast();
   const [quickOpen, setQuickOpen] = useState(false);
+  const [bottomSlotEl, setBottomSlotEl] = useState<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [pathname]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const resetViewport = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        const tag = document.activeElement?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+          window.scrollTo(0, 0);
+        }
+      }, 80);
+    };
+    document.addEventListener('focusout', resetViewport);
+    window.visualViewport?.addEventListener('resize', resetViewport);
+    return () => {
+      if (timer) clearTimeout(timer);
+      document.removeEventListener('focusout', resetViewport);
+      window.visualViewport?.removeEventListener('resize', resetViewport);
+    };
+  }, []);
 
   const hideNav =
     pathname.startsWith('/onboarding') ||
@@ -67,18 +101,29 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
   ];
 
   return (
-    <div className="min-h-dvh mx-auto max-w-md flex flex-col bg-[var(--bg)] text-[var(--text)]">
-      <div className={`flex-1 px-4 pt-3 ${hideNav ? 'pb-8' : 'pb-24'}`} style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}>
-        <LiveWorkoutBanner activeSession={activeSession} pathname={pathname} />
-        {children}
-      </div>
+    <BottomSlotContext.Provider value={bottomSlotEl}>
+      <div className="fixed inset-0 flex flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
+        <div className="shrink-0 bg-[var(--bg)]" style={{ height: 'env(safe-area-inset-top)' }} />
 
-      {!hideNav ? (
-        <nav
-          aria-label="Navegación principal"
-          className="fixed bottom-0 left-0 right-0 z-40 mx-auto max-w-md border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md"
-          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+        <div
+          ref={scrollRef}
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain"
+          style={{ WebkitOverflowScrolling: 'touch' }}
         >
+          <div className="mx-auto w-full max-w-md px-4 pt-3 pb-6">
+            <LiveWorkoutBanner activeSession={activeSession} pathname={pathname} />
+            {children}
+          </div>
+        </div>
+
+        <div ref={setBottomSlotEl} className="shrink-0 mx-auto w-full max-w-md empty:hidden" />
+
+        {!hideNav ? (
+          <nav
+            aria-label="Navegación principal"
+            className="shrink-0 z-40 mx-auto w-full max-w-md border-t border-[var(--border)] bg-[var(--surface)]"
+            style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+          >
           <div className="grid grid-cols-5 items-center">
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -170,7 +215,8 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
           </button>
         </div>
       </BottomSheet>
-    </div>
+      </div>
+    </BottomSlotContext.Provider>
   );
 }
 

@@ -30,7 +30,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       data-theme={auth.profile.theme}
       data-accent={auth.profile.accent_color}
       data-partner-accent={auth.partner?.accent_color ?? 'menta'}
-      className="min-h-dvh bg-[var(--bg)] text-[var(--text)]"
+      className="h-full bg-[var(--bg)] text-[var(--text)]"
     >
       <AppShell
         today={today}

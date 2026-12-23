@@ -18,6 +18,7 @@ import {
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AppBottomSlot } from '@/components/AppShell';
 import { BigButton } from '@/components/ui/BigButton';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Chip } from '@/components/ui/Chip';
@@ -147,7 +148,7 @@ export function WorkoutLoggerClient({
       if (!mounted) return;
       if (local) {
         const serverUpdated = new Date(view.session.started_at).getTime();
-        if (local.updatedAt >= serverUpdated && local.exercises.length >= view.exercises.length) {
+        if (local.updatedAt >= serverUpdated && (local.exercises.length > 0 || view.exercises.length === 0)) {
           setSession(normalizeLocal(local, view));
         }
       }
@@ -261,6 +262,25 @@ export function WorkoutLoggerClient({
   const elapsedSec = Math.max(0, Math.floor((nowMs - new Date(session.startedAt).getTime()) / 1000));
   const restSecondsLeft = getRemainingRestSeconds(restTimer, nowMs);
   const nextInfo = useMemo(() => nextPendingSet(session), [session]);
+  const { totalWorkSets, completedWorkSets, progressPct, nextTarget } = useMemo(() => {
+    let total = 0;
+    let done = 0;
+    let firstPending: { ex: LocalExerciseState; set: LocalSetState } | null = null;
+    for (const ex of session.exercises) {
+      for (const s of ex.sets) {
+        if (!firstPending && !s.completed) firstPending = { ex, set: s };
+        if (s.isWarmup) continue;
+        total += 1;
+        if (s.completed) done += 1;
+      }
+    }
+    return {
+      totalWorkSets: total,
+      completedWorkSets: done,
+      progressPct: total > 0 ? Math.round((done / total) * 100) : 0,
+      nextTarget: firstPending,
+    };
+  }, [session.exercises]);
   // ---------- Series ----------
   function upsertOp(ex: LocalExerciseState, s: LocalSetState) {
     void enqueueOutboxOp({
@@ -528,8 +548,9 @@ export function WorkoutLoggerClient({
     }
     const ex = buildNewExercise(exRow, target.position, target);
     update((prev) => ({ ...prev, exercises: prev.exercises.map((e) => (e.id === target.id ? ex : e)) }));
-    void enqueueOutboxOp({ op: 'delete_session_exercise', id: target.id });
-    enqueueExercise(ex);
+    void enqueueOutboxOp({ op: 'delete_session_exercise', id: target.id }).then(() => {
+      enqueueExercise(ex);
+    });
     loadGhostsFor(ex);
     setExSheet(null);
     showToast({ message: `Cambiado por ${exRow.name}` });
@@ -626,8 +647,8 @@ export function WorkoutLoggerClient({
     (pc) => !cardioEntries.some((c) => c.cardioType === pc.cardio_type)
   );
   return (
-    <main className="space-y-4 pb-32">
-      <header className="flex items-center justify-between gap-2 sticky top-0 z-30 bg-[var(--bg)]/95 backdrop-blur-sm py-2">
+    <main className="space-y-4 pb-4">
+      <header className="flex items-center justify-between gap-2 sticky top-0 z-30 -mx-4 px-4 bg-[var(--bg)]/95 backdrop-blur-sm py-2">
         <div className="flex items-center gap-2 min-w-0">
           <Link
             href="/"
@@ -673,7 +694,8 @@ export function WorkoutLoggerClient({
         <button
           type="button"
           role="alert"
-          className="fixed top-3 left-3 right-3 z-50 mx-auto max-w-md rounded-2xl bg-[var(--accent)] text-[var(--accent-fg)] px-4 py-3 text-sm font-bold shadow-2xl text-left cursor-pointer"
+          className="fixed left-3 right-3 z-50 mx-auto max-w-md rounded-2xl bg-[var(--accent)] text-[var(--accent-fg)] px-4 py-3 text-sm font-bold shadow-2xl text-left cursor-pointer"
+          style={{ top: 'max(0.75rem, env(safe-area-inset-top))' }}
           onClick={() => setFlash(null)}
         >
           {flash}
@@ -690,8 +712,7 @@ export function WorkoutLoggerClient({
         <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] px-4 py-3 flex items-start gap-3">
           <Bell className="w-5 h-5 text-[var(--accent)] shrink-0 mt-0.5" aria-hidden="true" />
           <div className="text-xs text-[var(--text-muted)] flex-1">
-            Activa las notificaciones para que te avise cuando acabe el descanso y ver tu ejercicio en la pantalla
-            bloqueada.{' '}
+            Activa las notificaciones para recibir un aviso cuando termine tu descanso.{' '}
             <Link href="/ajustes/notificaciones" className="font-bold text-[var(--accent)]">
               Activar
             </Link>
@@ -956,35 +977,105 @@ export function WorkoutLoggerClient({
         </BigButton>
       </div>
 
-      {/* Barra de descanso */}
-      {restTimer && restSecondsLeft > 0 ? (
-        <div
-          role="region"
-          aria-label="Cronómetro de descanso"
-          className="fixed bottom-3 left-3 right-3 z-40 mx-auto max-w-md rounded-2xl bg-[var(--surface-2)] border border-[var(--accent)] px-4 py-2.5 shadow-2xl space-y-1"
-          style={{ marginBottom: 'env(safe-area-inset-bottom)' }}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Pause className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
-              <span className="text-xl font-extrabold tabular-nums" data-testid="rest-timer-display">
-                {formatTimerMMSS(restSecondsLeft)}
-              </span>
+      {/* Barra fija inferior de progreso / descanso */}
+      {session.exercises.length > 0 ? (
+        <AppBottomSlot>
+          <div
+            className="border-t border-[var(--border)] bg-[var(--surface)] px-3 pt-2.5 shadow-2xl space-y-2"
+            style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+          >
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--text-muted)] tabular-nums">
+                <span>
+                  Progreso · {completedWorkSets}/{totalWorkSets} series
+                </span>
+                <span>{progressPct}%</span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-[var(--surface-2)] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[var(--accent)] transition-all duration-200"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
             </div>
-            <div className="flex items-center gap-1.5">
-              <Chip showCheck={false} onClick={() => setTimer(adjustRestTimer(restTimer, -15))} className="px-2.5">
-                −15
-              </Chip>
-              <Chip showCheck={false} onClick={() => setTimer(adjustRestTimer(restTimer, 15))} className="px-2.5">
-                +15
-              </Chip>
-              <Chip showCheck={false} onClick={() => setTimer(null)} className="px-2.5">
-                Saltar
-              </Chip>
-            </div>
+
+            {restTimer && restSecondsLeft > 0 ? (
+              <div
+                role="region"
+                aria-label="Cronómetro de descanso"
+                className="rounded-2xl bg-[var(--surface-2)] border border-[var(--accent)] px-3 py-2 space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Pause className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+                    <span className="text-xl font-extrabold tabular-nums" data-testid="rest-timer-display">
+                      {formatTimerMMSS(restSecondsLeft)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Chip showCheck={false} onClick={() => setTimer(adjustRestTimer(restTimer, -15))} className="px-2.5">
+                      −15
+                    </Chip>
+                    <Chip showCheck={false} onClick={() => setTimer(adjustRestTimer(restTimer, 15))} className="px-2.5">
+                      +15
+                    </Chip>
+                    <Chip showCheck={false} onClick={() => setTimer(null)} className="px-2.5">
+                      Saltar
+                    </Chip>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] text-[var(--text-muted)] truncate min-w-0">
+                    Siguiente: {describeSet(nextInfo)}
+                  </p>
+                  {nextTarget ? (
+                    <button
+                      type="button"
+                      aria-label="Completar siguiente serie"
+                      onClick={() => toggleCompleteSet(nextTarget.ex, nextTarget.set)}
+                      className="min-h-[36px] px-3 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-bold shrink-0 inline-flex items-center gap-1 active:scale-95 transition-transform cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" strokeWidth={3} aria-hidden="true" />
+                      <span>Listo</span>
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : nextTarget ? (
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold truncate">{nextInfo?.exerciseName ?? nextTarget.ex.name}</p>
+                  <p className="text-[11px] text-[var(--text-muted)] truncate">
+                    {nextInfo
+                      ? `${nextInfo.setNumber === null ? 'Calentamiento' : `Serie ${nextInfo.setNumber} de ${nextInfo.setTotal}`} · ${nextInfo.label}`
+                      : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Completar siguiente serie"
+                  onClick={() => toggleCompleteSet(nextTarget.ex, nextTarget.set)}
+                  className="min-h-[44px] px-3.5 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] font-bold text-sm shrink-0 inline-flex items-center gap-1.5 active:scale-95 transition-transform cursor-pointer"
+                >
+                  <Check className="w-4 h-4" strokeWidth={3} aria-hidden="true" />
+                  <span>Listo</span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-xs font-bold text-[var(--success)] truncate">✅ Todas las series listas</p>
+                <button
+                  type="button"
+                  aria-label="Finalizar entreno"
+                  onClick={() => void handleFinishClick()}
+                  className="min-h-[44px] px-3.5 rounded-xl bg-[var(--success)] text-[#0F1115] font-bold text-sm shrink-0 inline-flex items-center gap-1.5 active:scale-95 transition-transform cursor-pointer"
+                >
+                  <span>Finalizar</span>
+                </button>
+              </div>
+            )}
           </div>
-          <p className="text-[11px] text-[var(--text-muted)] truncate">Siguiente: {describeSet(nextInfo)}</p>
-        </div>
+        </AppBottomSlot>
       ) : null}
 
       {/* Agregar / cambiar ejercicio */}

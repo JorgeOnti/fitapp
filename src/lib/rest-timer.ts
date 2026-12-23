@@ -45,6 +45,11 @@ export function formatTimerMMSS(seconds: number): string {
   return `${m}:${String(rem).padStart(2, '0')}`;
 }
 
-export function formatClockTime(ms: number): string {
-  return new Date(ms).toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+export function formatRemainingRest(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  if (m === 0) return `${rem} s`;
+  if (rem === 0) return `${m} min`;
+  return `${m} min ${rem} s`;
 }

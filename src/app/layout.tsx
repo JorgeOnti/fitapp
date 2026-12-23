@@ -53,7 +53,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="es-MX" className={`${inter.variable} ${plusJakartaSans.variable}`}>
-      <body className="min-h-dvh bg-[var(--bg)] text-[var(--text)] antialiased">
+      <body className="h-full bg-[var(--bg)] text-[var(--text)] antialiased">
         <ServiceWorkerRegistrar />
         {children}
       </body>

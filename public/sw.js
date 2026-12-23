@@ -146,8 +146,13 @@ function findNext(session) {
   return null;
 }
 
-function clock(ms) {
-  return new Date(ms).toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+function formatDuration(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  if (m === 0) return rem + ' s';
+  if (rem === 0) return m + ' min';
+  return m + ' min ' + rem + ' s';
 }
 
 /** Marca la siguiente serie pendiente desde la notificación, sin abrir la app. */
@@ -237,7 +242,7 @@ async function completeNextSet(sessionId) {
   } catch {
     // ignore
   }
-  return { done: false, endsAtMs, nextText, hasNext: Boolean(next) };
+  return { done: false, endsAtMs, restSeconds: Math.max(5, rest), nextText, hasNext: Boolean(next) };
 }
 
 function openUrl(targetUrl) {
@@ -270,7 +275,7 @@ self.addEventListener('notificationclick', (event) => {
           if (!result) return openUrl(targetUrl);
           const title = result.done || !result.hasNext
             ? '✅ ¡Terminaste todas las series!'
-            : '✓ Serie hecha · descanso hasta ' + clock(result.endsAtMs);
+            : '✓ Serie hecha · ' + formatDuration(result.restSeconds) + ' de descanso';
           return self.registration.showNotification(title, {
             body: result.done ? 'Toca para ver el resumen' : 'Siguiente: ' + result.nextText,
             tag: LIVE_TAG,

@@ -44,6 +44,11 @@ export function DayEditorClient({
   const router = useRouter();
   const { showToast } = useToast();
   const [exercises, setExercises] = useState(day.exercises);
+  const [prevDayExercises, setPrevDayExercises] = useState(day.exercises);
+  if (prevDayExercises !== day.exercises) {
+    setPrevDayExercises(day.exercises);
+    setExercises(day.exercises);
+  }
   const [favorites, setFavorites] = useState<string[]>(initialFavorites);
   const [swapTargetId, setSwapTargetId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
@@ -315,17 +320,57 @@ export function DayEditorClient({
               <button
                 key={ex.id}
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   if (swapTargetId) {
-                    void swapExercise({ planExerciseId: swapTargetId, exerciseId: ex.id }).then(() => {
-                      setSwapTargetId(null);
+                    const prev = exercises;
+                    const targetId = swapTargetId;
+                    setSwapTargetId(null);
+                    setExercises((curr) =>
+                      curr.map((item) =>
+                        item.id === targetId
+                          ? { ...item, exercise_id: ex.id, exercise: ex, note: null }
+                          : item
+                      )
+                    );
+                    const res = await swapExercise({ planExerciseId: targetId, exerciseId: ex.id });
+                    if (!res.ok) {
+                      setExercises(prev);
+                      showToast({ message: res.error.message });
+                    } else {
+                      showToast({ message: `Cambiado por ${ex.name}` });
                       router.refresh();
-                    });
+                    }
                   } else {
-                    void addPlanExercise({ planDayId: day.id, exerciseId: ex.id }).then(() => {
-                      setAddOpen(false);
+                    setAddOpen(false);
+                    const res = await addPlanExercise({ planDayId: day.id, exerciseId: ex.id });
+                    if (!res.ok) {
+                      showToast({ message: res.error.message });
+                    } else {
+                      const nextPosition = Math.max(0, ...exercises.map((e) => e.position)) + 1;
+                      const isTime = ex.load_type === 'tiempo';
+                      setExercises((curr) => [
+                        ...curr,
+                        {
+                          id: res.data.id,
+                          plan_day_id: day.id,
+                          user_id: day.user_id,
+                          position: nextPosition,
+                          exercise_id: ex.id,
+                          exercise: ex,
+                          slot_pattern: null,
+                          slot_type: 'secundario',
+                          sets: 3,
+                          reps_min: isTime ? 30 : 8,
+                          reps_max: isTime ? 45 : 12,
+                          rest_seconds: 90,
+                          suggested_weight_kg: null,
+                          progression_hint: null,
+                          note: null,
+                        },
+                      ]);
+                      showToast({ message: `Agregado: ${ex.name}` });
                       router.refresh();
-                    });
+                    }
                   }
                 }}
                 className="min-h-[48px] w-full rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 py-2 text-left cursor-pointer"
@@ -395,17 +440,36 @@ export function DayEditorClient({
               </ChipGroup>
             </div>
             <BigButton
-              onClick={() => {
-                void updatePlanExercise({
-                  id: editItem.id,
-                  sets: editItem.sets,
-                  repsMin: editItem.reps_min,
-                  repsMax: editItem.reps_max,
-                  restSeconds: editItem.rest_seconds,
-                }).then(() => {
-                  setEditItem(null);
-                  router.refresh();
+              onClick={async () => {
+                const prev = exercises;
+                const item = editItem;
+                setEditItem(null);
+                setExercises((curr) =>
+                  curr.map((currItem) =>
+                    currItem.id === item.id
+                      ? {
+                          ...currItem,
+                          sets: item.sets,
+                          reps_min: item.reps_min,
+                          reps_max: item.reps_max,
+                          rest_seconds: item.rest_seconds,
+                        }
+                      : currItem
+                  )
+                );
+                const res = await updatePlanExercise({
+                  id: item.id,
+                  sets: item.sets,
+                  repsMin: item.reps_min,
+                  repsMax: item.reps_max,
+                  restSeconds: item.rest_seconds,
                 });
+                if (!res.ok) {
+                  setExercises(prev);
+                  showToast({ message: res.error.message });
+                } else {
+                  router.refresh();
+                }
               }}
             >
               Guardar cambios

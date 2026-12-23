@@ -51,6 +51,34 @@ function feedToReactionTarget(type: Database['public']['Enums']['feed_type']): R
   }
 }
 
+function formatPartnerLastEvent(
+  ev: NonNullable<NonNullable<TodayData['partnerSummary']>['lastEvent']>
+): string {
+  const payload = (ev.payload ?? {}) as Record<string, unknown>;
+  switch (ev.type) {
+    case 'session_completed':
+      return String(payload.title ?? 'Entreno');
+    case 'sport_logged':
+      return `${String(payload.sport_emoji ?? '')} ${String(payload.sport_name ?? 'Deporte')}`.trim();
+    case 'cardio_logged':
+      return `Cardio (${String(payload.cardio_type ?? 'sesión')})`;
+    case 'wildcard_used':
+      return 'Día off 🛋️';
+    case 'goal_achieved':
+      return `Meta lograda: ${String(payload.reward ?? '')}`.trim();
+    case 'goal_created':
+      return `Nueva meta: ${String(payload.reward ?? '')}`.trim();
+    case 'achievement': {
+      const emoji = payload.emoji ? `${String(payload.emoji)} ` : '🏅 ';
+      return `${emoji}${String(payload.label ?? 'Logro desbloqueado')}`;
+    }
+    case 'pr':
+      return 'Nuevo récord personal 🏆';
+    default:
+      return String(payload.label ?? ev.type);
+  }
+}
+
 export function TodayClient({ data }: { data: TodayData }) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -565,15 +593,17 @@ export function TodayClient({ data }: { data: TodayData }) {
               <div className="min-w-0">
                 <p className="text-sm font-bold truncate">
                   {data.partnerSummary.profile.displayName}{' '}
-                  {data.partnerSummary.trainedToday ? '· ✅ Hoy' : '· pendiente'}
+                  {data.partnerSummary.trainedToday
+                    ? '· ✅ Hoy'
+                    : data.partnerSummary.todayStatus === 'comodin'
+                      ? '· 🛋️ día off'
+                      : data.partnerSummary.todayStatus === 'descanso'
+                        ? '· descanso'
+                        : '· pendiente'}
                 </p>
                 {lastEvent ? (
                   <p className="text-xs text-[var(--text-muted)] truncate">
-                    {lastEvent.type === 'session_completed'
-                      ? String((lastEvent.payload as Record<string, unknown>).title ?? 'Entreno')
-                      : lastEvent.type === 'sport_logged'
-                        ? String((lastEvent.payload as Record<string, unknown>).sport_name ?? 'Deporte')
-                        : lastEvent.type}
+                    {formatPartnerLastEvent(lastEvent)}
                   </p>
                 ) : null}
               </div>

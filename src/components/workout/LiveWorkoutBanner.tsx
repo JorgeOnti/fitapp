@@ -11,7 +11,6 @@ import {
   getLiveWorkout,
   publishLiveWorkout,
   scheduleRestPush,
-  showLiveNotification,
   subscribeLiveWorkout,
   type LiveWorkoutSnapshot,
 } from '@/lib/live-workout';
@@ -56,6 +55,8 @@ export function LiveWorkoutBanner({
           sessionTitle: activeSession.title,
           startedAt: activeSession.startedAt,
           current: null,
+          completedSets: 0,
+          totalSets: 0,
           restEndsAtMs: timer?.sessionId === activeSession.id && timer.endsAtMs > Date.now() ? timer.endsAtMs : null,
           restTotalSeconds: timer?.totalSeconds ?? null,
         });
@@ -115,7 +116,6 @@ export function LiveWorkoutBanner({
     const onHide = () => {
       const s = getLiveWorkout();
       if (!s) return;
-      void showLiveNotification(s);
       scheduleRestPush(s);
     };
     const onVis = () => {
@@ -158,6 +158,7 @@ export function LiveWorkoutBanner({
         <Dumbbell className="w-4 h-4 shrink-0" aria-hidden="true" />
         <span className="text-sm font-bold truncate">
           Entreno en curso · {title}
+          {snap && snap.totalSets > 0 ? ` · ${snap.completedSets}/${snap.totalSets}` : ''}
         </span>
       </span>
       <span className="flex items-center gap-2 shrink-0 text-xs font-bold tabular-nums">

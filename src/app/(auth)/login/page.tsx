@@ -27,7 +27,13 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="min-h-dvh flex items-center justify-center p-5 bg-[var(--bg)] text-[var(--text)]">
+    <main
+      className="h-full overflow-y-auto flex items-center justify-center p-5 bg-[var(--bg)] text-[var(--text)]"
+      style={{
+        paddingTop: 'max(1.25rem, env(safe-area-inset-top))',
+        paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))',
+      }}
+    >
       <div className="w-full max-w-sm space-y-6">
         <div className="text-center space-y-2">
           <div className="text-5xl" aria-hidden="true">💞</div>

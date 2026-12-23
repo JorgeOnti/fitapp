@@ -887,7 +887,8 @@ Recorriendo hacia atrás desde hoy: se cuentan los días **activo**, se saltan l
 ### 12.3 Racha compartida 💞
 Por cada día, hacia atrás desde hoy:
 - Si **alguno** de los dos tiene **fallado** → se detiene.
-- Si **al menos uno** está **activo** → +1.
+- Si **alguno** sigue **pendiente** hoy (tiene plan y aún no entrena) → espera (se salta hasta que cumpla o use comodín).
+- Si **al menos uno** está **activo** (y el otro no está fallado ni pendiente) → +1.
 - Si ambos son neutros → se salta.
 
 Estadísticas adicionales: **días juntos** (ambos activos el mismo día) y **sesiones juntos** (7.11).

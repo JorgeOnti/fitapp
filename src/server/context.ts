@@ -27,9 +27,13 @@ export async function getDefaultServerContext(): Promise<ServerContext> {
     },
     revalidate: (path) => {
       try {
-        // '/' se revalida a nivel layout para que el banner de "entreno en curso" se actualice.
+        // '/' y secciones con rutas anidadas se revalidan a nivel layout para actualizar vistas hijas.
         if (path === '/') revalidatePath('/', 'layout');
-        else revalidatePath(path);
+        else if (path === '/plan' || path === '/pareja' || path === '/progreso' || path === '/ajustes') {
+          revalidatePath(path, 'layout');
+        } else {
+          revalidatePath(path);
+        }
       } catch {
         // Fallback fuera de request Next.js.
       }

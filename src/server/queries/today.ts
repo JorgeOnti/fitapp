@@ -403,7 +403,7 @@ export async function getToday(ctxOverride?: ServerContext): Promise<TodayData |
         accentColor: auth.partner.accent_color,
       },
       trainedToday: partnerActiveToday,
-      todayStatus: partnerStatusToday ?? 'pendiente',
+      todayStatus: partnerStatusToday ?? 'descanso',
       lastEvent,
       lastEventReactions: lastReactionsRes.data ?? [],
       wellbeing: auth.partnerPrivacy.share_wellbeing

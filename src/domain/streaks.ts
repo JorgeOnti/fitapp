@@ -69,6 +69,7 @@ export function sharedStreak(
     const statusA = mapA.get(date) ?? 'descanso';
     const statusB = mapB.get(date) ?? 'descanso';
     if (statusA === 'fallado' || statusB === 'fallado') break;
+    if (statusA === 'pendiente' || statusB === 'pendiente') continue;
     if (statusA === 'activo' || statusB === 'activo') streak += 1;
   }
   return streak;

@@ -4,6 +4,7 @@ import { ArrowLeft, ChevronDown, RefreshCw, ThumbsDown, ThumbsUp } from 'lucide-
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
+import { AppBottomSlot } from '@/components/AppShell';
 import { BigButton } from '@/components/ui/BigButton';
 import { useToast } from '@/components/ui/Toast';
 import { setExercisePreference } from '@/server/actions/preferences';
@@ -70,7 +71,7 @@ export function ExercisePreferencesClient({
   }
 
   return (
-    <main className="space-y-4 pb-28">
+    <main className="space-y-4 pb-4">
       <header className="flex items-center gap-2">
         <Link
           href="/ajustes"
@@ -164,12 +165,14 @@ export function ExercisePreferencesClient({
       </div>
 
       {dirty ? (
-        <div className="fixed bottom-20 left-3 right-3 z-40 mx-auto max-w-md" style={{ marginBottom: 'env(safe-area-inset-bottom)' }}>
-          <BigButton disabled={regenerating} onClick={() => void handleRegenerate()}>
-            <RefreshCw className={`w-5 h-5 ${regenerating ? 'animate-spin' : ''}`} aria-hidden="true" />
-            <span>{regenerating ? 'Actualizando…' : 'Aplicar a mi semana (de hoy en adelante)'}</span>
-          </BigButton>
-        </div>
+        <AppBottomSlot>
+          <div className="border-t border-[var(--border)] bg-[var(--bg)]/95 px-3 py-2">
+            <BigButton disabled={regenerating} onClick={() => void handleRegenerate()}>
+              <RefreshCw className={`w-5 h-5 ${regenerating ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <span>{regenerating ? 'Actualizando…' : 'Aplicar a mi semana (de hoy en adelante)'}</span>
+            </BigButton>
+          </div>
+        </AppBottomSlot>
       ) : null}
     </main>
   );

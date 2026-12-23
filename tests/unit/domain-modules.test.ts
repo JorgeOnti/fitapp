@@ -277,6 +277,57 @@ describe('UT-STK-* / UT-BAL / UT-MOT / UT-HM / UT-GOAL', () => {
     const bFixed = b.map((d) => (d.date === '2026-12-24' ? { ...d, status: 'comodin' as const } : d));
     // V (ambos) + J (A activo / B comodín) + X (B activo) + L (A activo), saltando M (ambos neutros) = 4
     expect(sharedStreak(a, bFixed, '2026-12-26')).toBe(4);
+
+    // Hoy: A ya activo y B pendiente -> espera (no suma hoy todavía)
+    expect(
+      sharedStreak(
+        [{ date: '2026-12-22', status: 'activo' }],
+        [{ date: '2026-12-22', status: 'pendiente' }],
+        '2026-12-22'
+      )
+    ).toBe(0);
+    expect(
+      sharedStreak(
+        [
+          { date: '2026-12-21', status: 'activo' },
+          { date: '2026-12-22', status: 'activo' },
+        ],
+        [
+          { date: '2026-12-21', status: 'activo' },
+          { date: '2026-12-22', status: 'pendiente' },
+        ],
+        '2026-12-22'
+      )
+    ).toBe(1);
+    // Cuando B también completa -> suma +1
+    expect(
+      sharedStreak(
+        [
+          { date: '2026-12-21', status: 'activo' },
+          { date: '2026-12-22', status: 'activo' },
+        ],
+        [
+          { date: '2026-12-21', status: 'activo' },
+          { date: '2026-12-22', status: 'activo' },
+        ],
+        '2026-12-22'
+      )
+    ).toBe(2);
+    // Cuando A está activo y B tiene descanso o comodín -> suma +1
+    expect(
+      sharedStreak(
+        [{ date: '2026-12-22', status: 'activo' }],
+        [{ date: '2026-12-22', status: 'descanso' }],
+        '2026-12-22'
+      )
+    ).toBe(1);
+    expect(
+      sharedStreak(
+        [{ date: '2026-12-22', status: 'activo' }],
+        [{ date: '2026-12-22', status: 'comodin' }],
+        '2026-12-22'
+      )
+    ).toBe(1);
   });
 
   it('UT-STK-04: wildcard month reset and window rules', () => {
