@@ -3,7 +3,7 @@
 import { ArrowRight, Play, RotateCcw, Sofa } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { BigButton } from '@/components/ui/BigButton';
 import { Chip } from '@/components/ui/Chip';
 import { ChipGroup } from '@/components/ui/ChipGroup';
@@ -14,6 +14,7 @@ import { ReactionBar } from '@/components/ui/ReactionBar';
 import { StreakFlame } from '@/components/ui/StreakFlame';
 import { useToast } from '@/components/ui/Toast';
 import { formatWeight, fromKg } from '@/domain/units';
+import { vibrate } from '@/lib/haptics';
 import { saveTodayPlanSnapshot } from '@/lib/workout-store';
 import {
   addWater,
@@ -91,7 +92,21 @@ export function TodayClient({ data }: { data: TodayData }) {
   const [wildcardToday, setWildcardToday] = useState(Boolean(data.todayWildcard));
   const [pendingStart, setPendingStart] = useState(false);
   const [quickWeightDone, setQuickWeightDone] = useState(false);
+  const [waterPulse, setWaterPulse] = useState<{ delta: number; key: number } | null>(null);
+  const [waterGoalHit, setWaterGoalHit] = useState<number | null>(null);
+  const [nudgeBurst, setNudgeBurst] = useState<number | null>(null);
   const nudgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const waterPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const waterGoalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const nudgeBurstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (waterPulseTimerRef.current) clearTimeout(waterPulseTimerRef.current);
+      if (waterGoalTimerRef.current) clearTimeout(waterGoalTimerRef.current);
+      if (nudgeBurstTimerRef.current) clearTimeout(nudgeBurstTimerRef.current);
+    };
+  }, []);
 
   const suggestLight =
     body === 'muy_cansado' || (energy === 'baja' && sleep === 'menos_6');
@@ -131,6 +146,9 @@ export function TodayClient({ data }: { data: TodayData }) {
     });
     setPendingStart(false);
     if (res.ok) {
+      if (!res.data.resumed && typeof window !== 'undefined') {
+        window.sessionStorage.setItem('fitapp:countdown', res.data.sessionId);
+      }
       router.push(`/entreno/${res.data.sessionId}`);
     } else {
       showToast({ message: res.error.message });
@@ -173,12 +191,24 @@ export function TodayClient({ data }: { data: TodayData }) {
 
   async function handleWater(delta: 250 | 500) {
     const next = Math.min(10000, waterMl + delta);
+    const hitGoal = waterMl < data.profile.water_goal_ml && next >= data.profile.water_goal_ml;
     setWaterMl(next);
+    setWaterPulse({ delta, key: Date.now() });
+    if (waterPulseTimerRef.current) clearTimeout(waterPulseTimerRef.current);
+    waterPulseTimerRef.current = setTimeout(() => setWaterPulse(null), 750);
+    if (hitGoal) {
+      setWaterGoalHit(Date.now());
+      if (waterGoalTimerRef.current) clearTimeout(waterGoalTimerRef.current);
+      waterGoalTimerRef.current = setTimeout(() => setWaterGoalHit(null), 1100);
+      vibrate([25, 40, 25]);
+    } else {
+      vibrate(15);
+    }
     const res = await addWater({ date: data.today, deltaMl: delta });
     if (res.ok) {
       setWaterMl(res.data.waterMl);
       showToast({
-        message: `+${delta} ml de agua`,
+        message: hitGoal ? '💧 ¡Meta de agua alcanzada!' : `+${delta} ml de agua`,
         onUndo: async () => {
           const rev = await addWater({ date: data.today, deltaMl: delta === 250 ? -250 : -500 });
           if (rev.ok) setWaterMl(rev.data.waterMl);
@@ -202,6 +232,10 @@ export function TodayClient({ data }: { data: TodayData }) {
   }
 
   function handleNudge() {
+    vibrate([30, 40, 30]);
+    setNudgeBurst(Date.now());
+    if (nudgeBurstTimerRef.current) clearTimeout(nudgeBurstTimerRef.current);
+    nudgeBurstTimerRef.current = setTimeout(() => setNudgeBurst(null), 750);
     if (nudgeTimerRef.current) clearTimeout(nudgeTimerRef.current);
     nudgeTimerRef.current = setTimeout(() => {
       void sendNudge().then((res) => {
@@ -456,7 +490,10 @@ export function TodayClient({ data }: { data: TodayData }) {
             {checkinDots.map((done, i) => (
               <span
                 key={i}
-                className={`w-2.5 h-2.5 rounded-full ${done ? 'bg-[var(--accent)]' : 'bg-[var(--surface-2)] border border-[var(--border)]'}`}
+                className={`w-2.5 h-2.5 rounded-full transition-colors ${
+                  done ? 'bg-[var(--accent)]' : 'bg-[var(--surface-2)] border border-[var(--border)]'
+                } ${checkinDots.every(Boolean) ? 'animate-check-pop' : ''}`}
+                style={checkinDots.every(Boolean) ? { animationDelay: `${i * 55}ms` } : undefined}
               />
             ))}
           </div>
@@ -535,9 +572,39 @@ export function TodayClient({ data }: { data: TodayData }) {
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-[var(--text-muted)]">Agua</p>
-            <span className="text-xs font-semibold tabular-nums">
-              {waterMl} / {data.profile.water_goal_ml} ml
-            </span>
+            <div className="relative overflow-visible">
+              <span
+                className={`text-xs font-semibold tabular-nums transition-colors ${
+                  waterGoalHit ? 'text-[var(--accent)]' : ''
+                }`}
+              >
+                {waterMl} / {data.profile.water_goal_ml} ml
+              </span>
+              {waterPulse ? (
+                <span
+                  key={waterPulse.key}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-5 right-0 whitespace-nowrap text-xs font-bold text-[var(--accent)] animate-emoji-float"
+                  style={{ '--dx': '0px' } as CSSProperties}
+                >
+                  +{waterPulse.delta} ml 💧
+                </span>
+              ) : null}
+              {waterGoalHit ? (
+                <>
+                  {(['-20px', '0px', '20px'] as const).map((dx, i) => (
+                    <span
+                      key={`${waterGoalHit}-${i}`}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-2 right-6 text-sm animate-emoji-float"
+                      style={{ '--dx': dx, animationDelay: `${i * 70}ms` } as CSSProperties}
+                    >
+                      💧
+                    </span>
+                  ))}
+                </>
+              ) : null}
+            </div>
           </div>
           <ChipGroup>
             <Chip onClick={() => void handleWater(250)}>+250 ml</Chip>
@@ -608,8 +675,32 @@ export function TodayClient({ data }: { data: TodayData }) {
                 ) : null}
               </div>
             </div>
-            <Chip variant="partner" onClick={handleNudge}>
+            <Chip
+              variant="partner"
+              onClick={handleNudge}
+              className={`relative overflow-visible ${nudgeBurst ? 'animate-nudge-bump' : ''}`}
+            >
               👊 Empujón
+              {nudgeBurst ? (
+                <>
+                  <span
+                    key={`nudge-f-${nudgeBurst}`}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 text-base animate-emoji-float"
+                    style={{ '--dx': '10px' } as CSSProperties}
+                  >
+                    👊
+                  </span>
+                  <span
+                    key={`nudge-s-${nudgeBurst}`}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-1 left-1/2 -translate-x-1/2 text-sm animate-emoji-float"
+                    style={{ '--dx': '-14px', animationDelay: '70ms' } as CSSProperties}
+                  >
+                    ✨
+                  </span>
+                </>
+              ) : null}
             </Chip>
           </div>
 

@@ -8,8 +8,10 @@ import { Chip } from '@/components/ui/Chip';
 import { ChipGroup } from '@/components/ui/ChipGroup';
 import { Confetti } from '@/components/ui/Confetti';
 import { NoteToggle } from '@/components/ui/NoteToggle';
+import { StreakFlame } from '@/components/ui/StreakFlame';
 import { useToast } from '@/components/ui/Toast';
 import { formatWeight } from '@/domain/units';
+import { vibrate } from '@/lib/haptics';
 import { compressWorkoutImage } from '@/lib/image';
 import { cancelRestPush, clearLiveNotification, getLiveWorkout, publishLiveWorkout } from '@/lib/live-workout';
 import { flushOutbox } from '@/lib/outbox';
@@ -22,10 +24,12 @@ export function WorkoutSummaryClient({
   view,
   coupleId,
   userId,
+  initialStreaks = { myCurrent: 0, sharedCurrent: 0 },
 }: {
   view: SessionForLoggingView;
   coupleId: string;
   userId: string;
+  initialStreaks?: { myCurrent: number; sharedCurrent: number };
 }) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -40,11 +44,14 @@ export function WorkoutSummaryClient({
   const [photoUploading, setPhotoUploading] = useState(false);
   const [hasPhoto, setHasPhoto] = useState(Boolean(view.session.photo_path));
   const [saving, setSaving] = useState(false);
+  const [justFinished, setJustFinished] = useState(false);
   const [doneData, setDoneData] = useState<{
     activeMinutes: number;
     volumeKg: number;
     kcal: number | null;
     prCount: number;
+    myStreak: number;
+    sharedStreak: number;
   } | null>(
     alreadyDone
       ? {
@@ -52,6 +59,8 @@ export function WorkoutSummaryClient({
           volumeKg: Number(view.session.volume_kg ?? 0),
           kcal: view.session.kcal !== null ? Math.round(Number(view.session.kcal)) : null,
           prCount: view.prs.length,
+          myStreak: initialStreaks.myCurrent,
+          sharedStreak: initialStreaks.sharedCurrent,
         }
       : null
   );
@@ -110,21 +119,31 @@ export function WorkoutSummaryClient({
     }
     await removeLocalSession(view.session.id);
     endLiveWorkout();
+    setJustFinished(true);
+    vibrate([30, 50, 40, 50, 70]);
     setDoneData({
       activeMinutes: res.data.activeMinutes,
       volumeKg: res.data.volumeKg,
       kcal: res.data.kcal,
       prCount: res.data.prs.length,
+      myStreak: res.data.myStreak ?? initialStreaks.myCurrent,
+      sharedStreak: res.data.sharedStreak ?? initialStreaks.sharedCurrent,
     });
     router.refresh();
   }
 
+  const myDelta = doneData ? doneData.myStreak - initialStreaks.myCurrent : 0;
+  const sharedDelta = doneData ? doneData.sharedStreak - initialStreaks.sharedCurrent : 0;
+
   return (
     <main className="space-y-5 py-4">
-      <Confetti show={Boolean(doneData && doneData.prCount > 0)} />
+      <Confetti show={Boolean(doneData && (justFinished || doneData.prCount > 0))} />
 
       <header className="text-center space-y-2">
-        <div className="text-4xl" aria-hidden="true">
+        <div
+          className={`text-4xl inline-block ${justFinished ? 'animate-streak-ignite' : ''}`}
+          aria-hidden="true"
+        >
           {doneData ? '🎉' : '💪'}
         </div>
         <h1 className="text-2xl font-extrabold font-heading">{view.session.title}</h1>
@@ -134,24 +153,66 @@ export function WorkoutSummaryClient({
       </header>
 
       {doneData ? (
-        <section className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-5 grid grid-cols-3 gap-2 text-center tabular-nums">
-          <div>
-            <p className="text-xs text-[var(--text-muted)]">Tiempo</p>
-            <p className="text-lg font-extrabold">{doneData.activeMinutes} m</p>
-          </div>
-          <div>
-            <p className="text-xs text-[var(--text-muted)]">Volumen</p>
-            <p className="text-lg font-extrabold">
-              {formatWeight(doneData.volumeKg, view.viewerUnit)}
+        <>
+          <section className="rounded-[20px] bg-[var(--surface)] border border-[var(--accent)]/40 p-4 flex flex-col items-center gap-2.5 text-center animate-card-rise">
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent)]">
+              {myDelta > 0 ? '¡Racha en llamas!' : 'Tu racha sigue viva'}
             </p>
-          </div>
-          <div>
-            <p className="text-xs text-[var(--text-muted)]">Kcal</p>
-            <p className="text-lg font-extrabold">
-              {doneData.kcal !== null ? `≈${doneData.kcal}` : '—'}
+            <div className="flex items-center justify-center gap-2.5 flex-wrap">
+              <div className="inline-flex items-center gap-1.5">
+                <StreakFlame
+                  count={doneData.myStreak}
+                  className={
+                    justFinished ? 'animate-streak-ignite text-base px-4 py-2' : 'text-base px-4 py-2'
+                  }
+                />
+                {justFinished && myDelta > 0 ? (
+                  <span className="rounded-full bg-[var(--success)]/15 border border-[var(--success)]/40 px-2 py-0.5 text-xs font-extrabold text-[var(--success)] tabular-nums animate-check-pop">
+                    +{myDelta}
+                  </span>
+                ) : null}
+              </div>
+              {doneData.sharedStreak > 0 ? (
+                <div className="inline-flex items-center gap-1.5">
+                  <StreakFlame
+                    count={doneData.sharedStreak}
+                    shared
+                    className={
+                      justFinished ? 'animate-heart-pop text-base px-4 py-2' : 'text-base px-4 py-2'
+                    }
+                  />
+                  {justFinished && sharedDelta > 0 ? (
+                    <span className="rounded-full bg-[var(--success)]/15 border border-[var(--success)]/40 px-2 py-0.5 text-xs font-extrabold text-[var(--success)] tabular-nums animate-check-pop">
+                      +{sharedDelta}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+            <p className="text-xs text-[var(--text-muted)] tabular-nums">
+              {doneData.myStreak} {doneData.myStreak === 1 ? 'día activo seguido' : 'días activos seguidos'}
             </p>
-          </div>
-        </section>
+          </section>
+
+          <section className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-5 grid grid-cols-3 gap-2 text-center tabular-nums">
+            <div className="animate-card-rise" style={{ animationDelay: '60ms' }}>
+              <p className="text-xs text-[var(--text-muted)]">Tiempo</p>
+              <p className="text-lg font-extrabold">{doneData.activeMinutes} m</p>
+            </div>
+            <div className="animate-card-rise" style={{ animationDelay: '120ms' }}>
+              <p className="text-xs text-[var(--text-muted)]">Volumen</p>
+              <p className="text-lg font-extrabold">
+                {formatWeight(doneData.volumeKg, view.viewerUnit)}
+              </p>
+            </div>
+            <div className="animate-card-rise" style={{ animationDelay: '180ms' }}>
+              <p className="text-xs text-[var(--text-muted)]">Kcal</p>
+              <p className="text-lg font-extrabold">
+                {doneData.kcal !== null ? `≈${doneData.kcal}` : '—'}
+              </p>
+            </div>
+          </section>
+        </>
       ) : (
         <section className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 space-y-3">
           <h2 className="text-sm font-bold">Esfuerzo percibido</h2>
@@ -170,7 +231,7 @@ export function WorkoutSummaryClient({
       )}
 
       {doneData && doneData.prCount > 0 ? (
-        <section className="rounded-[20px] bg-[var(--pr-gold)]/15 border border-[var(--pr-gold)]/50 p-4 text-center">
+        <section className="rounded-[20px] bg-[var(--pr-gold)]/15 border border-[var(--pr-gold)]/50 p-4 text-center animate-streak-ignite">
           <p className="text-base font-extrabold text-[var(--pr-gold)]">
             🏅 {doneData.prCount} {doneData.prCount === 1 ? 'nuevo PR' : 'nuevos PRs'}
           </p>

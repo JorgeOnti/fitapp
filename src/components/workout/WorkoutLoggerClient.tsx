@@ -25,6 +25,7 @@ import { Chip } from '@/components/ui/Chip';
 import { ChipGroup } from '@/components/ui/ChipGroup';
 import { Stepper } from '@/components/ui/Stepper';
 import { useToast } from '@/components/ui/Toast';
+import { StartCountdownOverlay } from '@/components/workout/StartCountdownOverlay';
 import { playRestChime, unlockAudio, vibrate } from '@/lib/haptics';
 import {
   buildSnapshot,
@@ -116,6 +117,28 @@ export function WorkoutLoggerClient({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [keepAwake, setKeepAwake] = useState(true);
   const [showNotifTip, setShowNotifTip] = useState(false);
+  const [showCountdown, setShowCountdown] = useState(false);
+  const [justCompletedSetId, setJustCompletedSetId] = useState<string | null>(null);
+  const [justFinishedExId, setJustFinishedExId] = useState<string | null>(null);
+  const setFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const key = 'fitapp:countdown';
+    if (window.sessionStorage.getItem(key) !== view.session.id) return;
+    window.sessionStorage.removeItem(key);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const raf = window.requestAnimationFrame(() => setShowCountdown(true));
+    return () => window.cancelAnimationFrame(raf);
+  }, [view.session.id]);
+
+  useEffect(() => {
+    return () => {
+      if (setFlashTimerRef.current) clearTimeout(setFlashTimerRef.current);
+      if (exFlashTimerRef.current) clearTimeout(exFlashTimerRef.current);
+    };
+  }, []);
 
   // ---------- Persistencia ----------
   function update(fn: (prev: LocalSessionState) => LocalSessionState) {
@@ -353,6 +376,21 @@ export function WorkoutLoggerClient({
       update((prev) => ({ ...prev, warmup: { status: 'skipped', endsAtMs: null } }));
     }
     vibrate(25);
+    setJustCompletedSetId(s.id);
+    if (setFlashTimerRef.current) clearTimeout(setFlashTimerRef.current);
+    setFlashTimerRef.current = setTimeout(() => {
+      setJustCompletedSetId((curr) => (curr === s.id ? null : curr));
+    }, 500);
+    const updatedSets = ex.sets.map((x) => (x.id === s.id ? done : x));
+    const workSets = updatedSets.filter((x) => !x.isWarmup);
+    if (!s.isWarmup && workSets.length > 0 && workSets.every((x) => x.completed)) {
+      vibrate([25, 45, 35]);
+      setJustFinishedExId(ex.id);
+      if (exFlashTimerRef.current) clearTimeout(exFlashTimerRef.current);
+      exFlashTimerRef.current = setTimeout(() => {
+        setJustFinishedExId((curr) => (curr === ex.id ? null : curr));
+      }, 1800);
+    }
     const rest = s.isWarmup ? Math.min(60, ex.restSeconds) : ex.restSeconds;
     setTimer(createRestTimer(session.sessionId, rest));
     upsertOp(ex, done);
@@ -648,6 +686,9 @@ export function WorkoutLoggerClient({
   );
   return (
     <main className="space-y-4 pb-4">
+      {showCountdown ? (
+        <StartCountdownOverlay title={session.title} onDone={() => setShowCountdown(false)} />
+      ) : null}
       <header className="flex items-center justify-between gap-2 sticky top-0 z-30 -mx-4 px-4 bg-[var(--bg)]/95 backdrop-blur-sm py-2">
         <div className="flex items-center gap-2 min-w-0">
           <Link
@@ -767,11 +808,25 @@ export function WorkoutLoggerClient({
         {session.exercises.map((ex) => {
           let workNumber = 0;
           const hasWarmups = ex.sets.some((s) => s.isWarmup);
+          const workSets = ex.sets.filter((s) => !s.isWarmup);
+          const exAllDone = workSets.length > 0 && workSets.every((s) => s.completed);
           return (
-            <section key={ex.id} className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 space-y-3">
+            <section
+              key={ex.id}
+              className={`rounded-[20px] bg-[var(--surface)] border p-4 space-y-3 transition-colors duration-200 ${
+                exAllDone ? 'border-[var(--success)]/50' : 'border-[var(--border)]'
+              } ${justFinishedExId === ex.id ? 'animate-set-flash' : ''}`}
+            >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <h2 className="text-base font-bold font-heading">{ex.name}</h2>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-base font-bold font-heading">{ex.name}</h2>
+                    {exAllDone ? (
+                      <span className="rounded-full bg-[var(--success)]/15 border border-[var(--success)]/40 px-2 py-0.5 text-[11px] font-bold text-[var(--success)] animate-card-rise">
+                        ✓ Listo
+                      </span>
+                    ) : null}
+                  </div>
                   <p className="text-xs text-[var(--text-muted)] tabular-nums">
                     {ex.plannedSets} × {ex.repsMin}-{ex.repsMax}
                     {ex.loadType === 'tiempo' ? ' s' : ''} · descanso {ex.restSeconds} s
@@ -815,13 +870,13 @@ export function WorkoutLoggerClient({
                   return (
                     <div
                       key={s.id}
-                      className={`rounded-2xl border p-2 flex items-center gap-1.5 ${
+                      className={`rounded-2xl border p-2 flex items-center gap-1.5 transition-colors duration-200 ${
                         s.completed
                           ? 'bg-[var(--success)]/12 border-[var(--success)]/40'
                           : s.isWarmup
                             ? 'bg-[var(--warning)]/10 border-[var(--warning)]/30'
                             : 'bg-[var(--surface-2)] border-[var(--border)]'
-                      }`}
+                      } ${justCompletedSetId === s.id ? 'animate-set-flash' : ''}`}
                     >
                       <button
                         type="button"
@@ -906,7 +961,11 @@ export function WorkoutLoggerClient({
                           s.completed ? 'bg-[var(--success)] text-[#0F1115]' : 'bg-[var(--accent)] text-[var(--accent-fg)]'
                         }`}
                       >
-                        <Check className="w-5 h-5" strokeWidth={3} aria-hidden="true" />
+                        <Check
+                          className={`w-5 h-5 ${justCompletedSetId === s.id ? 'animate-check-pop' : ''}`}
+                          strokeWidth={3}
+                          aria-hidden="true"
+                        />
                       </button>
                     </div>
                   );

@@ -182,7 +182,12 @@ export async function loadSharedStreakSummary(
 export async function evaluateGoalsAndAchievements(
   ctx: ServerContext,
   auth: AuthenticatedContext
-): Promise<{ newlyAchievedGoals: string[]; newlyEarnedAchievements: string[] }> {
+): Promise<{
+  newlyAchievedGoals: string[];
+  newlyEarnedAchievements: string[];
+  myStreak: number;
+  sharedStreak: number;
+}> {
   const today = localDate(ctx.now(), auth.couple.timezone);
   const memberIds = auth.partner ? [auth.userId, auth.partner.id] : [auth.userId];
   const partnerId = auth.partner?.id ?? auth.userId;
@@ -333,7 +338,12 @@ export async function evaluateGoalsAndAchievements(
     }
   }
 
-  return { newlyAchievedGoals, newlyEarnedAchievements };
+  return {
+    newlyAchievedGoals,
+    newlyEarnedAchievements,
+    myStreak: streakInfo.myCurrent,
+    sharedStreak: streakInfo.sharedCurrent,
+  };
 }
 
 export async function createGoalService(

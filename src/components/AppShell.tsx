@@ -68,6 +68,9 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
     }
     const res = await startSession({ planDayId: null, light: false });
     if (res.ok) {
+      if (!res.data.resumed && typeof window !== 'undefined') {
+        window.sessionStorage.setItem('fitapp:countdown', res.data.sessionId);
+      }
       router.push(`/entreno/${res.data.sessionId}`);
     } else {
       showToast({ message: res.error.message });
@@ -102,7 +105,7 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
 
   return (
     <BottomSlotContext.Provider value={bottomSlotEl}>
-      <div className="fixed inset-0 flex flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
+      <div className="h-full w-full flex flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
         <div className="shrink-0 bg-[var(--bg)]" style={{ height: 'env(safe-area-inset-top)' }} />
 
         <div
@@ -121,10 +124,10 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
         {!hideNav ? (
           <nav
             aria-label="Navegación principal"
-            className="shrink-0 z-40 mx-auto w-full max-w-md border-t border-[var(--border)] bg-[var(--surface)]"
+            className="shrink-0 z-40 w-full border-t border-[var(--border)] bg-[var(--surface)]"
             style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
           >
-          <div className="grid grid-cols-5 items-center">
+          <div className="mx-auto max-w-md grid grid-cols-5 items-center">
             {navItems.map((item) => {
               const Icon = item.icon;
               return (

@@ -59,7 +59,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         <div
           role="status"
           aria-live="polite"
-          className="fixed left-3 right-3 z-50 mx-auto max-w-md rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] shadow-2xl px-4 py-2.5 flex items-center justify-between gap-3"
+          className="fixed left-3 right-3 z-50 mx-auto max-w-md rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] shadow-2xl px-4 py-2.5 flex items-center justify-between gap-3 animate-toast-in"
           style={{ bottom: 'calc(5.25rem + env(safe-area-inset-bottom))' }}
         >
           <span className="text-sm font-medium text-[var(--text)]">{toast.message}</span>

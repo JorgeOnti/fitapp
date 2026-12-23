@@ -268,6 +268,8 @@ export interface SessionSummaryResult {
   kcal: number | null;
   prs: DetectedPR[];
   firstMarks: string[];
+  myStreak?: number;
+  sharedStreak?: number;
 }
 
 export async function finalizeOrRecomputeSession(
@@ -403,6 +405,8 @@ export async function finalizeOrRecomputeSession(
       .eq('date', session.date);
   }
 
+  let myStreak: number | undefined;
+  let sharedStreak: number | undefined;
   if (options.emitFeedAndPush) {
     await insertFeedEvent(ctx, auth.couple.id, auth.userId, 'session_completed', sessionId, {
       title: session.title,
@@ -434,7 +438,9 @@ export async function finalizeOrRecomputeSession(
       });
     }
 
-    await evaluateGoalsAndAchievements(ctx, auth);
+    const evaluated = await evaluateGoalsAndAchievements(ctx, auth);
+    myStreak = evaluated.myStreak;
+    sharedStreak = evaluated.sharedStreak;
   }
 
   ctx.revalidate('/');
@@ -447,6 +453,8 @@ export async function finalizeOrRecomputeSession(
     kcal: computedKcal !== null ? roundKcal(computedKcal) : null,
     prs: summary.prs,
     firstMarks: summary.firstMarks,
+    myStreak,
+    sharedStreak,
   });
 }
 
