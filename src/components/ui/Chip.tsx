@@ -39,7 +39,7 @@ export function Chip({
       aria-checked={radio ? selected : undefined}
       aria-pressed={radio ? undefined : selected}
       disabled={disabled}
-      className={`min-h-[44px] px-3.5 rounded-full border inline-flex items-center justify-center gap-1.5 text-sm leading-tight whitespace-nowrap transition-all duration-150 active:scale-[0.97] disabled:opacity-40 disabled:pointer-events-none select-none cursor-pointer ${baseStyles} ${className}`}
+      className={`min-h-[44px] px-3.5 rounded-full border inline-flex items-center justify-center gap-1.5 text-sm leading-tight whitespace-nowrap transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.97] disabled:opacity-40 disabled:pointer-events-none select-none cursor-pointer ${baseStyles} ${className}`}
       {...rest}
     >
       {selected && showCheck ? (

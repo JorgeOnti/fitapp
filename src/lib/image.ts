@@ -34,21 +34,33 @@ export async function compressWorkoutImage(
     cleanup = () => URL.revokeObjectURL(url);
   }
 
+  let cleaned = false;
+  const releaseSource = () => {
+    if (!cleaned) {
+      cleaned = true;
+      cleanup();
+    }
+  };
+  let canvas: HTMLCanvasElement | null = null;
+
   try {
     const longest = Math.max(width, height);
     const scale = longest > maxSide ? maxSide / longest : 1;
     const targetW = Math.max(1, Math.round(width * scale));
     const targetH = Math.max(1, Math.round(height * scale));
 
-    const canvas = document.createElement('canvas');
+    canvas = document.createElement('canvas');
     canvas.width = targetW;
     canvas.height = targetH;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas no disponible.');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'medium';
     draw(ctx, targetW, targetH);
+    releaseSource();
 
     const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
+      canvas!.toBlob(
         (b) => (b ? resolve(b) : reject(new Error('No se pudo comprimir la foto.'))),
         'image/jpeg',
         quality
@@ -56,6 +68,10 @@ export async function compressWorkoutImage(
     });
     return blob;
   } finally {
-    cleanup();
+    releaseSource();
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }
 }

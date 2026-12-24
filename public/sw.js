@@ -1,9 +1,8 @@
-const CACHE_NAME = 'fitapp-shell-v2';
+const CACHE_NAME = 'fitapp-shell-v3';
 const PRECACHE_URLS = [
   '/offline',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
-  '/icons/maskable-512.png',
   '/icons/apple-touch-icon.png',
   '/sounds/rest-done.mp3',
 ];
@@ -24,6 +23,11 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
       )
+      .then(() =>
+        self.registration.navigationPreload
+          ? self.registration.navigationPreload.enable().catch(() => {})
+          : undefined
+      )
       .then(() => self.clients.claim())
   );
 });
@@ -41,7 +45,8 @@ self.addEventListener('fetch', (event) => {
   if (
     url.pathname.startsWith('/_next/static/') ||
     url.pathname.startsWith('/icons/') ||
-    url.pathname.startsWith('/sounds/')
+    url.pathname.startsWith('/sounds/') ||
+    url.pathname.startsWith('/splash/')
   ) {
     event.respondWith(
       caches.match(request).then(
@@ -61,10 +66,16 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request).catch(async () => {
-        const offline = await caches.match('/offline');
-        return offline || new Response('Sin conexión', { status: 503 });
-      })
+      (async () => {
+        try {
+          const preloaded = await event.preloadResponse;
+          if (preloaded) return preloaded;
+          return await fetch(request);
+        } catch {
+          const offline = await caches.match('/offline');
+          return offline || new Response('Sin conexión', { status: 503 });
+        }
+      })()
     );
   }
 });
@@ -100,7 +111,17 @@ self.addEventListener('push', (event) => {
       { action: 'open', title: 'Abrir' },
     ];
   }
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    self.registration.showNotification(title, options).then(() =>
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+        for (const client of clients) {
+          if (client.visibilityState === 'visible') {
+            client.postMessage({ type: 'fitapp:push-received', kind: isLive ? LIVE_TAG : 'general' });
+          }
+        }
+      })
+    )
+  );
 });
 
 // ---------- IndexedDB mínimo (mismas bases que idb-keyval en la app) ----------

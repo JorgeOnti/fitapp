@@ -2,6 +2,8 @@
 
 import { X } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useModalSlot } from '@/components/AppShell';
 
 export interface BottomSheetProps {
   open: boolean;
@@ -11,17 +13,21 @@ export interface BottomSheetProps {
 }
 
 export function BottomSheet({ open, onClose, title, children }: BottomSheetProps) {
+  const modalSlot = useModalSlot();
   if (!open) return null;
-  return (
+  const target = modalSlot ?? (typeof document !== 'undefined' ? document.body : null);
+  if (!target) return null;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-[2px] animate-fade-in"
+      className="fixed inset-0 z-[100] flex items-end justify-center bg-black/70 animate-fade-in"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label={title}
     >
       <div
-        className="w-full max-w-md max-h-[88dvh] overflow-y-auto rounded-t-[24px] bg-[var(--surface)] border-t border-[var(--border)] px-5 pt-4 pb-8 shadow-2xl animate-sheet-up"
+        className="w-full max-w-md max-h-[85dvh] overflow-y-auto overscroll-y-contain rounded-t-[24px] bg-[var(--surface)] border-t border-[var(--border)] px-5 pt-4 pb-8 shadow-2xl animate-sheet-up"
         style={{ paddingBottom: 'max(2rem, env(safe-area-inset-bottom))' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -39,6 +45,7 @@ export function BottomSheet({ open, onClose, title, children }: BottomSheetProps
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    target
   );
 }

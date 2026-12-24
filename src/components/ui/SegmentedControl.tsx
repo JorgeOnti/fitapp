@@ -38,7 +38,7 @@ export function SegmentedControl<T extends string>({
             role="radio"
             aria-checked={selected}
             onClick={() => onChange(opt.value)}
-            className={`min-h-[44px] rounded-xl px-2 text-sm inline-flex items-center justify-center gap-1 transition-all duration-150 cursor-pointer select-none ${
+            className={`min-h-[44px] rounded-xl px-2 text-sm inline-flex items-center justify-center gap-1 transition-[background-color,color] duration-150 cursor-pointer select-none ${
               selected
                 ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-bold'
                 : 'text-[var(--text-muted)] font-medium hover:text-[var(--text)]'

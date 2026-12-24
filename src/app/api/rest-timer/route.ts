@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { requireUser } from '@/server/auth';
 import { getDefaultServerContext } from '@/server/context';
 import { sendDirectPush } from '@/server/push';
 
@@ -34,9 +33,9 @@ export async function POST(request: Request) {
   if (!parsed.success) return NextResponse.json({ error: 'Datos inválidos.' }, { status: 400 });
 
   const ctx = await getDefaultServerContext();
-  const auth = await requireUser(ctx);
-  if (!auth.ok) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
-  const userId = auth.data.userId;
+  const { data: claimsData, error: claimsErr } = await ctx.supabase.auth.getClaims();
+  const userId = claimsData?.claims?.sub;
+  if (claimsErr || !userId) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
 
   if (parsed.data.action === 'cancel') {
     await ctx.supabase.from('rest_timer_alerts').delete().eq('user_id', userId);

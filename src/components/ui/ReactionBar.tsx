@@ -75,7 +75,7 @@ export function ReactionBar({
             aria-pressed={mine}
             aria-label={`Reaccionar ${opt.label ?? opt.emoji}`}
             onClick={() => void handleToggle(opt.emoji)}
-            className={`relative overflow-visible min-h-[44px] min-w-[44px] px-2.5 rounded-full border inline-flex items-center justify-center gap-1 text-sm tabular-nums transition-all active:scale-95 cursor-pointer ${
+            className={`relative overflow-visible min-h-[44px] min-w-[44px] px-2.5 rounded-full border inline-flex items-center justify-center gap-1 text-sm tabular-nums transition-[transform,background-color,border-color,color] duration-150 active:scale-95 cursor-pointer ${
               mine
                 ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-transparent font-bold'
                 : 'bg-[var(--surface-2)] text-[var(--text)] border-[var(--border)] font-medium'

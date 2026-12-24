@@ -6,7 +6,7 @@ import type { ServerContext } from '../context';
 import { sendToUser } from '../push';
 import { fail, ok, type ActionResult } from '../types';
 import { evaluateGoalsAndAchievements } from './goals';
-import { insertFeedEvent, loadCustomCatalog, loadOwnBodyWeightKg } from './helpers';
+import { insertFeedEvent, loadOwnBodyWeightKg, mapSportRow } from './helpers';
 
 const logSportSchema = z.object({
   sportId: z.string().min(1).max(60),
@@ -37,11 +37,11 @@ export async function logSportService(
   const parsed = logSportSchema.safeParse(input);
   if (!parsed.success) return fail('VALIDATION', 'Revisa los datos del deporte.');
 
-  const [catalog, weightKg] = await Promise.all([
-    loadCustomCatalog(ctx, auth.data.userId),
+  const [{ data: sportRow }, weightKg] = await Promise.all([
+    ctx.supabase.from('sports').select('*').eq('id', parsed.data.sportId).maybeSingle(),
     loadOwnBodyWeightKg(ctx, auth.data.userId, parsed.data.date),
   ]);
-  const sport = catalog.allSports.get(parsed.data.sportId);
+  const sport = sportRow ? mapSportRow(sportRow) : null;
   if (!sport) return fail('NOT_FOUND', 'Deporte no encontrado.');
 
   const met = metSport(sport, parsed.data.effort);
@@ -63,23 +63,24 @@ export async function logSportService(
     .single();
   if (error || !data) return fail('INTERNAL', 'No pudimos guardar el registro.');
 
-  // Si alcanza umbral activo (>= 15 min), devolver comodín automáticamente.
-  if (parsed.data.minutes >= 15) {
-    await ctx.supabase
-      .from('wildcards')
-      .delete()
-      .eq('user_id', auth.data.userId)
-      .eq('date', parsed.data.date);
-  }
-
-  await insertFeedEvent(ctx, auth.data.couple.id, auth.data.userId, 'sport_logged', data.id, {
-    sport_id: sport.id,
-    sport_name: sport.name,
-    sport_emoji: sport.emoji,
-    minutes: parsed.data.minutes,
-    effort: parsed.data.effort,
-    kcal: rawKcal !== null ? roundKcal(rawKcal) : null,
-  });
+  // Si alcanza umbral activo (>= 15 min), devolver comodín automáticamente y emitir evento en paralelo.
+  await Promise.all([
+    parsed.data.minutes >= 15
+      ? ctx.supabase
+          .from('wildcards')
+          .delete()
+          .eq('user_id', auth.data.userId)
+          .eq('date', parsed.data.date)
+      : Promise.resolve(),
+    insertFeedEvent(ctx, auth.data.couple.id, auth.data.userId, 'sport_logged', data.id, {
+      sport_id: sport.id,
+      sport_name: sport.name,
+      sport_emoji: sport.emoji,
+      minutes: parsed.data.minutes,
+      effort: parsed.data.effort,
+      kcal: rawKcal !== null ? roundKcal(rawKcal) : null,
+    }),
+  ]);
 
   if (parsed.data.minutes >= 15 && auth.data.partner) {
     const partnerId = auth.data.partner.id;
@@ -221,17 +222,20 @@ export async function deleteLogService(
         ? 'cardio_logs'
         : 'workout_sessions';
 
-  await ctx.supabase.from(table).delete().eq('id', input.id).eq('user_id', auth.data.userId);
-  await ctx.supabase
-    .from('feed_events')
-    .delete()
-    .eq('ref_id', input.id)
-    .eq('actor_id', auth.data.userId);
+  await Promise.all([
+    ctx.supabase.from(table).delete().eq('id', input.id).eq('user_id', auth.data.userId),
+    ctx.supabase
+      .from('feed_events')
+      .delete()
+      .eq('ref_id', input.id)
+      .eq('actor_id', auth.data.userId),
+  ]);
 
   if (input.kind === 'session') {
     ctx.revalidate('/(app)');
+  } else {
+    ctx.revalidate('/');
   }
-  ctx.revalidate('/');
   ctx.revalidate('/progreso');
   ctx.revalidate('/pareja');
   return ok({ deleted: true });

@@ -3,7 +3,7 @@
 import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowUp, Plus, Star, ThumbsDown, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { BigButton } from '@/components/ui/BigButton';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Chip } from '@/components/ui/Chip';
@@ -64,17 +64,24 @@ export function DayEditorClient({
   const [dislikedIds, setDislikedIds] = useState<string[]>([]);
   const swapTarget = swapTargetId ? exercises.find((e) => e.id === swapTargetId) ?? null : null;
   const swapMuscle = swapTarget?.exercise?.primary_muscle ?? null;
-  const filteredCatalog = catalog
-    .filter(
-      (ex) =>
-        ex.name.toLowerCase().includes(search.trim().toLowerCase()) &&
-        !dislikedIds.includes(ex.id) &&
-        ex.id !== swapTarget?.exercise_id
-    )
-    // Al cambiar, primero los del mismo grupo muscular.
-    .sort((a, b) =>
-      swapMuscle ? Number(b.primary_muscle === swapMuscle) - Number(a.primary_muscle === swapMuscle) : 0
-    );
+  const isCatalogOpen = Boolean(swapTargetId) || addOpen;
+  const filteredCatalog = useMemo(() => {
+    if (!isCatalogOpen) return [];
+    const target = swapTargetId ? exercises.find((e) => e.id === swapTargetId) ?? null : null;
+    const muscle = target?.exercise?.primary_muscle ?? null;
+    const q = search.trim().toLowerCase();
+    return catalog
+      .filter(
+        (ex) =>
+          ex.name.toLowerCase().includes(q) &&
+          !dislikedIds.includes(ex.id) &&
+          ex.id !== target?.exercise_id
+      )
+      // Al cambiar, primero los del mismo grupo muscular.
+      .sort((a, b) =>
+        muscle ? Number(b.primary_muscle === muscle) - Number(a.primary_muscle === muscle) : 0
+      );
+  }, [isCatalogOpen, swapTargetId, exercises, catalog, search, dislikedIds]);
 
   async function handleDislike(pe: PlanDayView['exercises'][number]) {
     setDislikedIds((prev) => [...prev, pe.exercise_id]);
@@ -372,7 +379,7 @@ export function DayEditorClient({
                     }
                   }
                 }}
-                className="min-h-[48px] w-full rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 py-2 text-left cursor-pointer"
+                className="cv-auto min-h-[48px] w-full rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 py-2 text-left cursor-pointer"
               >
                 <p className="text-sm font-bold">{ex.name}</p>
                 <p className="text-xs text-[var(--text-muted)]">

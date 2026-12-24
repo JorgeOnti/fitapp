@@ -80,40 +80,58 @@ export function LiveWorkoutBanner({
   const endsAt = snap?.restEndsAtMs ?? null;
   const total = snap?.restTotalSeconds ?? 0;
 
-  // Avisos de descanso: a los 10 s y al terminar (sin setInterval cuando no hay entreno activo).
+  // Avisos exactos de descanso mediante setTimeout (cero polling y cero re-renders dentro de /entreno/[id]).
   useEffect(() => {
-    if (!sessionId) return;
+    if (!sessionId || endsAt === null) return;
+    const timers: ReturnType<typeof setTimeout>[] = [];
     const nowInit = Date.now();
-    const needsRestTick = endsAt !== null && (endsAt > nowInit - 1000 || endedRef.current !== endsAt);
-    if (!needsRestTick && !bannerVisible) return;
+    const msLeft = endsAt - nowInit;
 
-    const id = setInterval(() => {
-      const n = Date.now();
-      setNow(n);
-      if (endsAt !== null) {
-        const left = Math.ceil((endsAt - n) / 1000);
-        const visible = document.visibilityState === 'visible';
-        if (left <= 10 && left > 7 && total >= 30 && warnedRef.current !== endsAt) {
+    if (total >= 30 && msLeft > 7000 && warnedRef.current !== endsAt) {
+      const warnDelay = Math.max(0, endsAt - 10_000 - nowInit);
+      timers.push(
+        setTimeout(() => {
+          if (warnedRef.current === endsAt) return;
           warnedRef.current = endsAt;
-          if (visible) {
+          if (document.visibilityState === 'visible') {
             playRestWarning();
             vibrate(40);
           }
-        }
-        if (left <= 0 && endedRef.current !== endsAt) {
+        }, warnDelay)
+      );
+    }
+
+    if (endedRef.current !== endsAt) {
+      const endDelay = Math.max(0, msLeft);
+      timers.push(
+        setTimeout(() => {
+          if (endedRef.current === endsAt) return;
           endedRef.current = endsAt;
-          if (visible) {
+          if (document.visibilityState === 'visible') {
             playRestChime();
             vibrate([200, 100, 200, 100, 300]);
           }
-        }
-        if (n >= endsAt && endedRef.current === endsAt && !bannerVisible) {
-          clearInterval(id);
-        }
-      }
-    }, needsRestTick ? 250 : 1000);
-    return () => clearInterval(id);
-  }, [sessionId, bannerVisible, endsAt, total]);
+        }, endDelay)
+      );
+    }
+
+    return () => {
+      for (const t of timers) clearTimeout(t);
+    };
+  }, [sessionId, endsAt, total]);
+
+  // Reloj visual del banner: corre cada 1 s solo cuando el banner es visible.
+  useEffect(() => {
+    if (!sessionId || !bannerVisible) return;
+    const syncTimer = setTimeout(() => setNow(Date.now()), 0);
+    const id = setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => {
+      clearTimeout(syncTimer);
+      clearInterval(id);
+    };
+  }, [sessionId, bannerVisible]);
 
   // Pantalla bloqueada / app en segundo plano: notificación fija + aviso push al terminar.
   useEffect(() => {

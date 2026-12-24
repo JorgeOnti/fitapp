@@ -18,7 +18,7 @@ import { flushOutbox } from '@/lib/outbox';
 import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
 import { removeLocalSession } from '@/lib/workout-store';
 import { attachPhoto, finishSession } from '@/server/actions/workout';
-import type { SessionForLoggingView } from '@/server/queries/workout';
+import type { SessionForSummaryView } from '@/server/queries/workout';
 
 export function WorkoutSummaryClient({
   view,
@@ -26,7 +26,7 @@ export function WorkoutSummaryClient({
   userId,
   initialStreaks = { myCurrent: 0, sharedCurrent: 0 },
 }: {
-  view: SessionForLoggingView;
+  view: SessionForSummaryView;
   coupleId: string;
   userId: string;
   initialStreaks?: { myCurrent: number; sharedCurrent: number };
@@ -58,7 +58,7 @@ export function WorkoutSummaryClient({
           activeMinutes: view.session.active_minutes ?? 0,
           volumeKg: Number(view.session.volume_kg ?? 0),
           kcal: view.session.kcal !== null ? Math.round(Number(view.session.kcal)) : null,
-          prCount: view.prs.length,
+          prCount: view.prsCount,
           myStreak: initialStreaks.myCurrent,
           sharedStreak: initialStreaks.sharedCurrent,
         }

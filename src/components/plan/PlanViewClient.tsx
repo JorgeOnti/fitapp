@@ -59,6 +59,7 @@ export function PlanViewClient({
 
         <Link
           href={`/encuesta?semana=${planView.weekStart}`}
+          prefetch={true}
           className="min-h-[44px] px-3.5 rounded-full bg-[var(--surface-2)] border border-[var(--border)] inline-flex items-center gap-1.5 text-sm font-semibold"
         >
           <Pencil className="w-4 h-4" aria-hidden="true" />
@@ -70,6 +71,7 @@ export function PlanViewClient({
         <div className="flex gap-2">
           <Link
             href={`/plan/${planView.weekStart}`}
+            prefetch={true}
             className={`min-h-[44px] flex-1 rounded-full border inline-flex items-center justify-center text-sm font-bold ${
               planView.isOwnPlan
                 ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-transparent'
@@ -80,6 +82,7 @@ export function PlanViewClient({
           </Link>
           <Link
             href={`/plan/${planView.weekStart}?u=${partnerId}`}
+            prefetch={true}
             className={`min-h-[44px] flex-1 rounded-full border inline-flex items-center justify-center text-sm font-bold ${
               !planView.isOwnPlan
                 ? 'bg-[var(--partner-accent)] text-[#0F1115] border-transparent'

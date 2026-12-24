@@ -15,11 +15,20 @@ export default async function WorkoutPage({
   if (!authRes.ok) redirect('/login');
   const { sesionId } = await params;
 
-  const [view, catalog] = await Promise.all([
+  const [view, rawCatalog] = await Promise.all([
     getSessionForLogging(sesionId, ctx),
     loadExercisesCatalogRows(ctx),
   ]);
   if (!view) redirect('/');
+
+  const catalog = rawCatalog.map((e) => ({
+    id: e.id,
+    name: e.name,
+    primary_muscle: e.primary_muscle,
+    load_type: e.load_type,
+    increment_kg: e.increment_kg,
+    increment_lb: e.increment_lb,
+  }));
 
   return <WorkoutLoggerClient view={view} catalog={catalog} />;
 }

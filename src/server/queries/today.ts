@@ -241,7 +241,8 @@ async function loadTodaySnapshot(ctx: ServerContext, auth: AuthenticatedContext,
     ctx.supabase
       .from('message_views')
       .select('message_id, shown_on')
-      .eq('recipient_id', auth.userId),
+      .eq('recipient_id', auth.userId)
+      .gte('shown_on', addDaysISO(d.today, -7)),
     loadSharedStreakSummary(ctx, auth, d.today),
     ctx.supabase
       .from('shared_day_proposals')
@@ -259,7 +260,19 @@ async function loadTodaySnapshot(ctx: ServerContext, auth: AuthenticatedContext,
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle()
-      : Promise.resolve({ data: null as FeedEventRow | null }),
+          .then(async ({ data: lastEvent }) => {
+            const reactionTarget = lastEvent ? feedTypeToReactionTarget(lastEvent.type) : null;
+            if (!lastEvent || !reactionTarget || !lastEvent.ref_id) {
+              return { lastEvent: lastEvent ?? null, reactions: [] as ReactionRow[] };
+            }
+            const { data: reactions } = await ctx.supabase
+              .from('reactions')
+              .select('*')
+              .eq('target_type', reactionTarget)
+              .eq('target_id', lastEvent.ref_id);
+            return { lastEvent, reactions: reactions ?? [] };
+          })
+      : Promise.resolve({ lastEvent: null as FeedEventRow | null, reactions: [] as ReactionRow[] }),
     canReadPartnerWellbeing && partnerId
       ? ctx.supabase
           .from('checkin_wellbeing')
@@ -499,17 +512,6 @@ export async function getToday(ctxOverride?: ServerContext): Promise<TodayData |
   // Resumen de la pareja respetando estrictamente privacy_settings.
   let partnerSummary: TodayPartnerSummary | null = null;
   if (auth.partner && auth.partnerPrivacy) {
-    const lastEvent = partnerFeedRes.data ?? null;
-    const reactionTarget = lastEvent ? feedTypeToReactionTarget(lastEvent.type) : null;
-    const lastReactionsRes =
-      lastEvent && reactionTarget && lastEvent.ref_id
-        ? await ctx.supabase
-            .from('reactions')
-            .select('*')
-            .eq('target_type', reactionTarget)
-            .eq('target_id', lastEvent.ref_id)
-        : { data: [] as ReactionRow[] };
-
     partnerSummary = {
       profile: {
         id: auth.partner.id,
@@ -519,8 +521,8 @@ export async function getToday(ctxOverride?: ServerContext): Promise<TodayData |
       },
       trainedToday: partnerActiveToday,
       todayStatus: partnerStatusToday ?? 'descanso',
-      lastEvent,
-      lastEventReactions: lastReactionsRes.data ?? [],
+      lastEvent: partnerFeedRes.lastEvent,
+      lastEventReactions: partnerFeedRes.reactions,
       wellbeing: auth.partnerPrivacy.share_wellbeing
         ? { locked: false, data: pWellRes.data ?? null }
         : { locked: true, data: null },

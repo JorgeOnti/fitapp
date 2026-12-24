@@ -68,7 +68,7 @@ export function Stepper({
         onClick={(e) => {
           if (e.detail === 0) onChange(clamp(value - step));
         }}
-        className="min-w-[44px] min-h-[44px] rounded-xl bg-[var(--surface)] text-[var(--text)] inline-flex items-center justify-center active:scale-95 disabled:opacity-35 cursor-pointer"
+        className="min-w-[44px] min-h-[44px] rounded-xl bg-[var(--surface)] text-[var(--text)] inline-flex items-center justify-center active:scale-95 disabled:opacity-35 select-none cursor-pointer"
       >
         <Minus className="w-5 h-5" aria-hidden="true" />
       </button>
@@ -87,7 +87,7 @@ export function Stepper({
         onClick={(e) => {
           if (e.detail === 0) onChange(clamp(value + step));
         }}
-        className="min-w-[44px] min-h-[44px] rounded-xl bg-[var(--surface)] text-[var(--text)] inline-flex items-center justify-center active:scale-95 disabled:opacity-35 cursor-pointer"
+        className="min-w-[44px] min-h-[44px] rounded-xl bg-[var(--surface)] text-[var(--text)] inline-flex items-center justify-center active:scale-95 disabled:opacity-35 select-none cursor-pointer"
       >
         <Plus className="w-5 h-5" aria-hidden="true" />
       </button>

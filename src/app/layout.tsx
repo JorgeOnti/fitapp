@@ -1,21 +1,15 @@
 import type { Metadata, Viewport } from 'next';
-import { Inter, Plus_Jakarta_Sans } from 'next/font/google';
 import { ServiceWorkerRegistrar } from '@/components/ServiceWorkerRegistrar';
 import './globals.css';
 
-const inter = Inter({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-inter',
-  display: 'swap',
-});
-
-const plusJakartaSans = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  weight: ['600', '700', '800'],
-  variable: '--font-plus-jakarta-sans',
-  display: 'swap',
-});
+let supabaseOrigin: string | null = null;
+if (process.env.NEXT_PUBLIC_SUPABASE_URL) {
+  try {
+    supabaseOrigin = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).origin;
+  } catch {
+    supabaseOrigin = null;
+  }
+}
 
 export const viewport: Viewport = {
   width: 'device-width',
@@ -33,6 +27,32 @@ export const metadata: Metadata = {
     capable: true,
     statusBarStyle: 'black-translucent',
     title: 'FitApp',
+    startupImage: [
+      {
+        url: '/splash/splash-1320x2868.png',
+        media: 'screen and (device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)',
+      },
+      {
+        url: '/splash/splash-1206x2622.png',
+        media: 'screen and (device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)',
+      },
+      {
+        url: '/splash/splash-1290x2796.png',
+        media: 'screen and (device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)',
+      },
+      {
+        url: '/splash/splash-1179x2556.png',
+        media: 'screen and (device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)',
+      },
+      {
+        url: '/splash/splash-1284x2778.png',
+        media: 'screen and (device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)',
+      },
+      {
+        url: '/splash/splash-1170x2532.png',
+        media: 'screen and (device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)',
+      },
+    ],
   },
   icons: {
     icon: [
@@ -52,7 +72,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="es-MX" className={`${inter.variable} ${plusJakartaSans.variable}`}>
+    <html lang="es-MX">
+      {supabaseOrigin ? (
+        <head>
+          <link rel="preconnect" href={supabaseOrigin} crossOrigin="anonymous" />
+          <link rel="dns-prefetch" href={supabaseOrigin} />
+        </head>
+      ) : null}
       <body className="h-full bg-[var(--bg)] text-[var(--text)] antialiased">
         <ServiceWorkerRegistrar />
         {children}

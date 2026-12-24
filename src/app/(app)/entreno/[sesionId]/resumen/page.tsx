@@ -3,7 +3,7 @@ import { WorkoutSummaryClient } from '@/components/workout/WorkoutSummaryClient'
 import { requireUser } from '@/server/auth';
 import { getDefaultServerContext } from '@/server/context';
 import { getStreaks } from '@/server/queries/stats';
-import { getSessionForLogging } from '@/server/queries/workout';
+import { getSessionForSummary } from '@/server/queries/workout';
 
 export default async function WorkoutSummaryPage({
   params,
@@ -15,7 +15,7 @@ export default async function WorkoutSummaryPage({
   if (!authRes.ok) redirect('/login');
   const { sesionId } = await params;
   const [view, streaks] = await Promise.all([
-    getSessionForLogging(sesionId, ctx),
+    getSessionForSummary(sesionId, ctx),
     getStreaks(ctx),
   ]);
   if (!view) redirect('/');

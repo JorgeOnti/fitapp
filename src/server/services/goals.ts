@@ -66,7 +66,7 @@ export async function loadSharedStreakSummary(
           .select('id, user_id, date, status, active_minutes, started_at')
           .in('user_id', memberIds)
           .in('status', ['completed', 'auto_closed']),
-        ctx.supabase.from('sets').select('session_id, user_id, is_warmup').in('user_id', memberIds).eq('is_warmup', false),
+        ctx.supabase.from('sets').select('session_id').in('user_id', memberIds).eq('is_warmup', false),
         ctx.supabase.from('sport_logs').select('user_id, date, sport_id, minutes').in('user_id', memberIds),
         loadSportsCatalogRows(ctx),
         ctx.supabase.from('cardio_logs').select('user_id, date, minutes, distance_km').in('user_id', memberIds),

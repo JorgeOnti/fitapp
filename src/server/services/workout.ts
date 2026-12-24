@@ -18,7 +18,7 @@ import { fail, ok, type ActionResult } from '../types';
 import { evaluateGoalsAndAchievements } from './goals';
 import {
   insertFeedEvent,
-  loadCustomCatalog,
+  loadExercisesCatalogRows,
   loadLastPerformanceForExercises,
   loadOwnBodyWeightKg,
 } from './helpers';
@@ -27,6 +27,7 @@ const startSessionSchema = z.object({
   sessionId: z.string().uuid().optional(),
   planDayId: z.string().uuid().nullable(),
   light: z.boolean().default(false),
+  includeGhosts: z.boolean().default(true),
 });
 
 const finishSessionSchema = z.object({
@@ -53,7 +54,7 @@ export interface SessionStartResult {
 
 export async function startSessionService(
   ctx: ServerContext,
-  input: z.infer<typeof startSessionSchema>
+  input: z.input<typeof startSessionSchema>
 ): Promise<ActionResult<SessionStartResult>> {
   const auth = await requireUser(ctx);
   if (!auth.ok) return auth;
@@ -62,16 +63,35 @@ export async function startSessionService(
 
   const today = localDate(ctx.now(), auth.data.couple.timezone);
 
-  // Retomar sesión abierta hoy si existe.
-  const { data: openSess } = await ctx.supabase
-    .from('workout_sessions')
-    .select('*')
-    .eq('user_id', auth.data.userId)
-    .eq('date', today)
-    .eq('status', 'in_progress')
-    .maybeSingle();
+  // Buscar sesión abierta hoy y (en paralelo) el día del plan con sus ejercicios.
+  const [openSessRes, planDayRes] = await Promise.all([
+    ctx.supabase
+      .from('workout_sessions')
+      .select('id, title')
+      .eq('user_id', auth.data.userId)
+      .eq('date', today)
+      .eq('status', 'in_progress')
+      .maybeSingle(),
+    parsed.data.planDayId
+      ? ctx.supabase
+          .from('plan_days')
+          .select('id, title, template, plan_exercises(exercise_id, position, sets, reps_min, reps_max, rest_seconds)')
+          .eq('id', parsed.data.planDayId)
+          .eq('user_id', auth.data.userId)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+  ]);
 
+  const openSess = openSessRes.data;
   if (openSess) {
+    if (!parsed.data.includeGhosts) {
+      return ok({
+        sessionId: openSess.id,
+        resumed: true,
+        title: openSess.title,
+        exercises: [],
+      });
+    }
     const { data: exRows } = await ctx.supabase
       .from('session_exercises')
       .select('*')
@@ -110,22 +130,11 @@ export async function startSessionService(
   }[] = [];
 
   if (parsed.data.planDayId) {
-    const { data: day } = await ctx.supabase
-      .from('plan_days')
-      .select('*')
-      .eq('id', parsed.data.planDayId)
-      .eq('user_id', auth.data.userId)
-      .single();
+    const day = planDayRes.data;
     if (!day) return fail('NOT_FOUND', 'Día del plan no encontrado.');
     title = day.title ?? day.template ?? 'Entreno';
     template = day.template;
-
-    const { data: peRows } = await ctx.supabase
-      .from('plan_exercises')
-      .select('exercise_id, position, sets, reps_min, reps_max, rest_seconds')
-      .eq('plan_day_id', day.id)
-      .order('position', { ascending: true });
-    planExercises = peRows ?? [];
+    planExercises = [...(day.plan_exercises ?? [])].sort((a, b) => a.position - b.position);
   }
 
   const { error: sessErr } = await ctx.supabase.from('workout_sessions').insert({
@@ -153,20 +162,22 @@ export async function startSessionService(
     rest_seconds: pe.rest_seconds,
   }));
 
-  if (seInserts.length > 0) {
-    await ctx.supabase.from('session_exercises').insert(seInserts);
-  }
-
-  const lastPerf = await loadLastPerformanceForExercises(
-    ctx,
-    auth.data.userId,
-    seInserts.map((s) => s.exercise_id),
-    sessionId
-  );
+  const [, lastPerf] = await Promise.all([
+    seInserts.length > 0
+      ? ctx.supabase.from('session_exercises').insert(seInserts)
+      : Promise.resolve({ error: null }),
+    parsed.data.includeGhosts
+      ? loadLastPerformanceForExercises(
+          ctx,
+          auth.data.userId,
+          seInserts.map((s) => s.exercise_id),
+          sessionId
+        )
+      : Promise.resolve([]),
+  ]);
   const lpMap = new Map(lastPerf.map((l) => [l.exerciseId, l.sets]));
 
   ctx.revalidate('/(app)');
-  ctx.revalidate('/');
   return ok({
     sessionId,
     resumed: false,
@@ -275,7 +286,7 @@ export async function finalizeOrRecomputeSession(
     emitFeedAndPush: boolean;
   }
 ): Promise<ActionResult<SessionSummaryResult>> {
-  const [sessRes, seRes, setsRes, cardioRes, catalog] = await Promise.all([
+  const [sessRes, seRes, setsRes, cardioRes, exCatalogRows] = await Promise.all([
     ctx.supabase
       .from('workout_sessions')
       .select('*')
@@ -293,16 +304,17 @@ export async function finalizeOrRecomputeSession(
       .eq('session_id', sessionId)
       .order('set_index', { ascending: true }),
     ctx.supabase.from('cardio_logs').select('minutes').eq('session_id', sessionId),
-    loadCustomCatalog(ctx, auth.userId),
+    loadExercisesCatalogRows(ctx),
   ]);
 
   const session = sessRes.data;
   if (!session) return fail('NOT_FOUND', 'Sesión no encontrada.');
 
   const seRows = seRes.data ?? [];
+  const exLoadTypeById = new Map(exCatalogRows.map((e) => [e.id, e.load_type]));
   const loadTypeMap = new Map<string, 'ext' | 'corp' | 'liga' | 'tiempo'>();
   for (const se of seRows) {
-    loadTypeMap.set(se.exercise_id, catalog.allExercises.get(se.exercise_id)?.loadType ?? 'ext');
+    loadTypeMap.set(se.exercise_id, exLoadTypeById.get(se.exercise_id) ?? 'ext');
   }
 
   const [historyMap, bodyWeightKg] = await Promise.all([
@@ -440,7 +452,6 @@ export async function finalizeOrRecomputeSession(
   }
 
   ctx.revalidate('/(app)');
-  ctx.revalidate('/');
   ctx.revalidate('/progreso');
   ctx.revalidate('/pareja');
   return ok({

@@ -59,6 +59,7 @@ export default async function CouplePage() {
         <NudgeButton />
         <Link
           href="/pareja/metas"
+          prefetch={true}
           className="min-h-[44px] px-4 rounded-full bg-[var(--surface-2)] border border-[var(--border)] inline-flex items-center text-sm font-semibold"
         >
           🏆 Metas ({activeGoals.length})
@@ -100,13 +101,13 @@ export default async function CouplePage() {
         {(feed?.items ?? []).length === 0 ? (
           <EmptyState emoji="💞" title="Aún no hay actividad" description="Completen un entreno o deporte para llenar el feed." />
         ) : (
-          (feed?.items ?? []).map((ev) => {
+          (feed?.items ?? []).map((ev, idx) => {
             const payload = (ev.payload ?? {}) as Record<string, unknown>;
             const target = feedToTarget(ev.type);
             return (
               <article
                 key={ev.id}
-                className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 space-y-2.5"
+                className="cv-auto rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 space-y-2.5"
               >
                 <div className="flex items-center gap-2.5">
                   <PartnerAvatar emoji={ev.actor.avatarEmoji} color={ev.actor.accentColor} size="sm" />
@@ -142,7 +143,8 @@ export default async function CouplePage() {
                   <img
                     src={ev.photoUrl}
                     alt="Foto del entreno"
-                    loading="lazy"
+                    loading={idx === 0 ? 'eager' : 'lazy'}
+                    fetchPriority={idx === 0 ? 'high' : 'low'}
                     decoding="async"
                     className="w-full rounded-2xl object-cover max-h-72"
                   />

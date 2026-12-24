@@ -126,6 +126,7 @@ export default async function ProgressPage({
           <Link
             key={href}
             href={href}
+            prefetch={true}
             className="min-h-[56px] rounded-[20px] bg-[var(--surface)] border border-[var(--border)] px-4 flex items-center justify-between font-bold text-sm"
           >
             <span className="inline-flex items-center gap-2">

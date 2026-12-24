@@ -64,7 +64,6 @@ export function ExercisePreferencesClient({
       setDirty(false);
       showToast({ message: 'Semana actualizada con tus gustos ✨' });
       router.push(`/plan/${weekStart}`);
-      router.refresh();
     } else {
       showToast({ message: res.error.message });
     }
@@ -115,7 +114,7 @@ export function ExercisePreferencesClient({
                     return (
                       <li
                         key={ex.id}
-                        className={`rounded-2xl border px-3 py-2 flex items-center justify-between gap-2 ${
+                        className={`cv-auto rounded-2xl border px-3 py-2 flex items-center justify-between gap-2 ${
                           pref === 'like'
                             ? 'bg-[var(--success)]/10 border-[var(--success)]/40'
                             : pref === 'dislike'

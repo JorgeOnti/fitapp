@@ -1,16 +1,14 @@
 'use client';
 
-export function vibrate(pattern: number | number[] = 30): void {
-  if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
-  try {
-    navigator.vibrate(pattern);
-  } catch {
-    // Ignore unsupported devices.
-  }
+export function vibrate(_pattern: number | number[] = 30): void {
+  // iOS Safari no implementa navigator.vibrate; no-op O(1).
+  void _pattern;
 }
 
 type AudioCtor = typeof AudioContext;
 let audioCtx: AudioContext | null = null;
+let audioUnlocked = false;
+let silentBuffer: AudioBuffer | null = null;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -26,20 +24,31 @@ function getAudioContext(): AudioContext | null {
   return audioCtx;
 }
 
+function ensureRunning(ctx: AudioContext): void {
+  if (ctx.state !== 'running') {
+    void ctx.resume().catch(() => {});
+  }
+}
+
 /**
  * Los navegadores (sobre todo iOS) solo permiten sonido si el audio se "desbloquea" con un
- * toque del usuario. Se llama al tocar ✓ para que el aviso al final del descanso sí suene.
+ * toque del usuario. Se ejecuta una sola vez cuando aún no está activo.
  */
 export function unlockAudio(): void {
   const ctx = getAudioContext();
   if (!ctx) return;
-  if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+  if (audioUnlocked && ctx.state === 'running') return;
+  ensureRunning(ctx);
   try {
-    const buffer = ctx.createBuffer(1, 1, 22050);
+    if (!silentBuffer) silentBuffer = ctx.createBuffer(1, 1, 22050);
     const src = ctx.createBufferSource();
-    src.buffer = buffer;
+    src.buffer = silentBuffer;
     src.connect(ctx.destination);
+    src.onended = () => {
+      src.disconnect();
+    };
     src.start(0);
+    audioUnlocked = true;
   } catch {
     // ignore
   }
@@ -54,15 +63,48 @@ function beep(ctx: AudioContext, startAt: number, freq: number, durationS: numbe
   gain.gain.exponentialRampToValueAtTime(volume, startAt + 0.02);
   gain.gain.exponentialRampToValueAtTime(0.0001, startAt + durationS);
   osc.connect(gain).connect(ctx.destination);
+  osc.onended = () => {
+    osc.disconnect();
+    gain.disconnect();
+  };
   osc.start(startAt);
   osc.stop(startAt + durationS + 0.05);
+}
+
+/** Pulso sutil para cuenta regresiva (3-2-1) y últimos segundos de un ejercicio por tiempo. */
+export function playTimerTick(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  ensureRunning(ctx);
+  beep(ctx, ctx.currentTime + 0.01, 520, 0.08, 0.18);
+}
+
+/** Señal doble al arrancar un ejercicio por tiempo. */
+export function playTimerGo(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  ensureRunning(ctx);
+  const t = ctx.currentTime + 0.01;
+  beep(ctx, t, 880, 0.12, 0.32);
+  beep(ctx, t + 0.14, 1175, 0.22, 0.32);
+}
+
+/** Melodía propia de FitApp cuando llega una notificación con la app abierta. */
+export function playPushChime(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  ensureRunning(ctx);
+  const t = ctx.currentTime + 0.01;
+  beep(ctx, t, 587, 0.12, 0.28);
+  beep(ctx, t + 0.13, 880, 0.18, 0.28);
+  beep(ctx, t + 0.31, 1047, 0.26, 0.28);
 }
 
 /** Aviso corto: quedan pocos segundos de descanso. */
 export function playRestWarning(): void {
   const ctx = getAudioContext();
   if (!ctx) return;
-  if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+  ensureRunning(ctx);
   beep(ctx, ctx.currentTime + 0.01, 660, 0.18, 0.25);
 }
 
@@ -70,7 +112,7 @@ export function playRestWarning(): void {
 export function playRestChime(): void {
   const ctx = getAudioContext();
   if (ctx) {
-    if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+    ensureRunning(ctx);
     const t = ctx.currentTime + 0.01;
     beep(ctx, t, 784, 0.22, 0.4);
     beep(ctx, t + 0.28, 988, 0.22, 0.4);

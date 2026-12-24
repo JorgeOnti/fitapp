@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useModalSlot } from '@/components/AppShell';
 import { vibrate } from '@/lib/haptics';
 
 export function StartCountdownOverlay({
@@ -10,6 +12,7 @@ export function StartCountdownOverlay({
   title: string;
   onDone: () => void;
 }) {
+  const modalSlot = useModalSlot();
   const [step, setStep] = useState<3 | 2 | 1 | 'go'>(3);
   const onDoneRef = useRef(onDone);
 
@@ -42,13 +45,16 @@ export function StartCountdownOverlay({
     };
   }, []);
 
-  return (
+  const target = modalSlot ?? (typeof document !== 'undefined' ? document.body : null);
+  if (!target) return null;
+
+  return createPortal(
     <div
       role="status"
       aria-live="assertive"
       aria-label={step === 'go' ? '¡A darle!' : `Iniciando en ${step}`}
       onClick={onDone}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[var(--bg)]/88 backdrop-blur-md px-6 text-center select-none cursor-pointer animate-fade-in"
+      className="fixed inset-0 z-[110] flex flex-col items-center justify-center bg-[var(--bg)]/96 px-6 text-center select-none cursor-pointer animate-fade-in"
     >
       <p className="text-sm font-bold uppercase tracking-wider text-[var(--text-muted)] mb-6 max-w-xs truncate">
         {title}
@@ -73,6 +79,7 @@ export function StartCountdownOverlay({
       </div>
 
       <p className="text-xs text-[var(--text-muted)] mt-10">Toca para saltar</p>
-    </div>
+    </div>,
+    target
   );
 }

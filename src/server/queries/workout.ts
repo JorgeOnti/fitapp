@@ -30,6 +30,41 @@ export interface SessionForLoggingView {
   prs: Tables<'personal_records'>[];
 }
 
+export interface SessionForSummaryView {
+  session: Pick<
+    Tables<'workout_sessions'>,
+    'id' | 'status' | 'title' | 'effort' | 'note' | 'photo_path' | 'active_minutes' | 'volume_kg' | 'kcal'
+  >;
+  viewerUnit: 'kg' | 'lb';
+  prsCount: number;
+}
+
+export async function getSessionForSummary(
+  sessionId: string,
+  ctxOverride?: ServerContext
+): Promise<SessionForSummaryView | null> {
+  const ctx = ctxOverride ?? (await getDefaultServerContext());
+  const authRes = await requireUser(ctx);
+  if (!authRes.ok) return null;
+  const auth = authRes.data;
+
+  const [sessRes, prRes] = await Promise.all([
+    ctx.supabase
+      .from('workout_sessions')
+      .select('id, status, title, effort, note, photo_path, active_minutes, volume_kg, kcal')
+      .eq('id', sessionId)
+      .maybeSingle(),
+    ctx.supabase.from('personal_records').select('id').eq('session_id', sessionId),
+  ]);
+
+  if (!sessRes.data) return null;
+  return {
+    session: sessRes.data,
+    viewerUnit: auth.profile.weight_unit,
+    prsCount: (prRes.data ?? []).length,
+  };
+}
+
 export async function getLastPerformance(
   exerciseIds: readonly string[],
   ctxOverride?: ServerContext

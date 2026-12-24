@@ -276,8 +276,10 @@ export async function undoWildcardService(
     .maybeSingle();
 
   if (existing) {
-    await ctx.supabase.from('wildcards').delete().eq('id', existing.id);
-    await ctx.supabase.from('feed_events').delete().eq('ref_id', existing.id).eq('actor_id', auth.data.userId);
+    await Promise.all([
+      ctx.supabase.from('wildcards').delete().eq('id', existing.id),
+      ctx.supabase.from('feed_events').delete().eq('ref_id', existing.id).eq('actor_id', auth.data.userId),
+    ]);
   }
   ctx.revalidate('/');
   ctx.revalidate('/progreso');

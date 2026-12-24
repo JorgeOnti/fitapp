@@ -8,13 +8,16 @@ import {
   localTimeHHMM,
   weekStartOf,
 } from '@/domain/dates';
-import { requireUser } from '@/server/auth';
+import { requireUser, type AuthenticatedContext } from '@/server/auth';
 import {
   clearContextMemo,
   enableContextMemo,
   memoizeOnContext,
   type ServerContext,
 } from '@/server/context';
+import { getSessionForSummary } from '@/server/queries/workout';
+import { loadSharedStreakSummary } from '@/server/services/goals';
+import { startSessionService } from '@/server/services/workout';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 const PARTNER_ID = '22222222-2222-4222-8222-222222222222';
@@ -396,5 +399,209 @@ describe('PERF: src/domain/dates.ts fast paths', () => {
     expect(diffDaysISO('2026-12-21', '2026-12-27')).toBe(6);
     expect(diffDaysISO('2026-12-27', '2026-12-21')).toBe(-6);
     expect(diffDaysISO('2028-02-28', '2028-03-01')).toBe(2);
+  });
+});
+
+describe('PERF: Round 2 query & service roundtrips', () => {
+  it('getSessionForSummary fetches only workout_sessions and personal_records in parallel', async () => {
+    const mock = createMockSupabase();
+    const sessId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const calledTables: string[] = [];
+    const inFlight = new Set<string>();
+    let maxConcurrent = 0;
+
+    const baseFrom = mock.supabase.from.bind(mock.supabase);
+    const wrappedSupabase = {
+      ...mock.supabase,
+      from(table: string) {
+        if (table === 'profiles' || table === 'couples' || table === 'privacy_settings') {
+          return baseFrom(table);
+        }
+        calledTables.push(table);
+        const exec = async (data: unknown) => {
+          inFlight.add(table);
+          maxConcurrent = Math.max(maxConcurrent, inFlight.size);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          inFlight.delete(table);
+          return { data, error: null };
+        };
+        if (table === 'workout_sessions') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: () =>
+                  exec({
+                    id: sessId,
+                    status: 'completed',
+                    title: 'Torso A',
+                    effort: 'normal',
+                    note: null,
+                    photo_path: null,
+                    active_minutes: 42,
+                    volume_kg: 3200,
+                    kcal: 280,
+                  }),
+              }),
+            }),
+          };
+        }
+        if (table === 'personal_records') {
+          return {
+            select: () => ({
+              eq: () => exec([{ id: 'pr-1' }, { id: 'pr-2' }]),
+            }),
+          };
+        }
+        throw new Error(`Unexpected table queried: ${table}`);
+      },
+    } as unknown as ServerContext['supabase'];
+
+    const ctx = enableContextMemo(makeCtx(wrappedSupabase));
+    const view = await getSessionForSummary(sessId, ctx);
+
+    expect(view).not.toBeNull();
+    expect(view?.prsCount).toBe(2);
+    expect(view?.viewerUnit).toBe('kg');
+    expect(calledTables.sort()).toEqual(['personal_records', 'workout_sessions']);
+    expect(maxConcurrent).toBe(2);
+  });
+
+  it('startSessionService with includeGhosts: false queries plan_days + workout_sessions in parallel and skips sets', async () => {
+    const mock = createMockSupabase();
+    const planDayId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const calledTables: string[] = [];
+    const inFlight = new Set<string>();
+    let maxConcurrent = 0;
+
+    const baseFrom = mock.supabase.from.bind(mock.supabase);
+    const wrappedSupabase = {
+      ...mock.supabase,
+      from(table: string) {
+        if (table === 'profiles' || table === 'couples' || table === 'privacy_settings') {
+          return baseFrom(table);
+        }
+        calledTables.push(table);
+        const track = async (data: unknown) => {
+          inFlight.add(table);
+          maxConcurrent = Math.max(maxConcurrent, inFlight.size);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          inFlight.delete(table);
+          return { data, error: null };
+        };
+        if (table === 'workout_sessions') {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    maybeSingle: () => track(null),
+                  }),
+                }),
+              }),
+            }),
+            insert: async () => ({ error: null }),
+          };
+        }
+        if (table === 'plan_days') {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: () =>
+                    track({
+                      id: planDayId,
+                      title: 'Pierna A',
+                      template: 'PIERNA-A',
+                      plan_exercises: [
+                        {
+                          exercise_id: 'sentadilla',
+                          position: 1,
+                          sets: 3,
+                          reps_min: 8,
+                          reps_max: 12,
+                          rest_seconds: 90,
+                        },
+                      ],
+                    }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'session_exercises') {
+          return {
+            insert: async () => ({ error: null }),
+          };
+        }
+        throw new Error(`Unexpected table queried: ${table}`);
+      },
+    } as unknown as ServerContext['supabase'];
+
+    const ctx = enableContextMemo(makeCtx(wrappedSupabase));
+    const res = await startSessionService(ctx, {
+      planDayId,
+      light: false,
+      includeGhosts: false,
+    });
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.data.title).toBe('Pierna A');
+    expect(res.data.exercises).toHaveLength(1);
+    expect(res.data.exercises[0]!.ghostSets).toEqual([]);
+    expect(calledTables).not.toContain('sets');
+    expect(maxConcurrent).toBe(2);
+  });
+
+  it('loadSharedStreakSummary selects only session_id on sets', async () => {
+    const setsSelects: string[] = [];
+    const makeEmptyQuery = () => {
+      const result = Promise.resolve({ data: [], error: null });
+      const chain: Record<string, unknown> = {
+        in: () => chain,
+        eq: () => chain,
+        lte: () => chain,
+        order: () => chain,
+        then: result.then.bind(result),
+      };
+      return chain;
+    };
+    const supabase = {
+      from(table: string) {
+        return {
+          select(cols: string) {
+            if (table === 'sets') setsSelects.push(cols);
+            return makeEmptyQuery();
+          },
+        };
+      },
+    } as unknown as ServerContext['supabase'];
+
+    const auth: AuthenticatedContext = {
+      userId: USER_ID,
+      profile: createMockProfile(USER_ID, 'coral'),
+      couple: {
+        id: COUPLE_ID,
+        name: 'Equipo',
+        timezone: 'America/Mexico_City',
+        wildcards_per_month: 2,
+        created_at: '2026-12-01T00:00:00Z',
+      },
+      privacy: {
+        user_id: USER_ID,
+        share_body: false,
+        share_food: false,
+        share_health_notes: false,
+        share_wellbeing: true,
+        updated_at: '2026-12-01T00:00:00Z',
+      },
+      partner: createMockProfile(PARTNER_ID, 'menta'),
+      partnerPrivacy: null,
+    };
+
+    const ctx = enableContextMemo(makeCtx(supabase));
+    await loadSharedStreakSummary(ctx, auth, '2026-12-22');
+
+    expect(setsSelects).toEqual(['session_id']);
   });
 });

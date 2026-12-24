@@ -17,6 +17,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   experimental: {
     optimizePackageImports: ['lucide-react', 'date-fns', '@date-fns/tz'],
+    staleTimes: { dynamic: 30, static: 180 },
   },
   async headers() {
     return [
@@ -43,6 +44,15 @@ const nextConfig: NextConfig = {
       },
       {
         source: '/sounds/:path*',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=31536000, immutable',
+          },
+        ],
+      },
+      {
+        source: '/splash/:path*',
         headers: [
           {
             key: 'Cache-Control',

@@ -119,7 +119,11 @@ export function TodayClient({ data }: { data: TodayData }) {
     Boolean(food),
   ];
 
+  const lastSavedPlanKeyRef = useRef<string | null>(null);
   useEffect(() => {
+    const key = `${data.today}:${data.todayPlan?.id ?? ''}:${data.todayPlan?.exercisesCount ?? 0}:${data.todayPlan?.title ?? ''}:${data.profile.weight_unit}`;
+    if (lastSavedPlanKeyRef.current === key) return;
+    lastSavedPlanKeyRef.current = key;
     void saveTodayPlanSnapshot({
       date: data.today,
       planDay: data.todayPlan,
@@ -143,6 +147,7 @@ export function TodayClient({ data }: { data: TodayData }) {
     const res = await startSession({
       planDayId: data.todayPlan?.id ?? null,
       light,
+      includeGhosts: false,
     });
     setPendingStart(false);
     if (res.ok) {
@@ -264,7 +269,7 @@ export function TodayClient({ data }: { data: TodayData }) {
       {/* Cabecera */}
       <header className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <Link href="/ajustes" aria-label="Ajustes" className="shrink-0">
+          <Link href="/ajustes" prefetch={true} aria-label="Ajustes" className="shrink-0">
             <PartnerAvatar emoji={data.profile.avatar_emoji} color={data.profile.accent_color} size="md" />
           </Link>
           <div className="min-w-0">

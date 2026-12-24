@@ -35,7 +35,7 @@ export default async function StrengthListPage() {
             <Link
               key={ex.id}
               href={`/progreso/fuerza/${ex.id}`}
-              className="min-h-[56px] rounded-[20px] bg-[var(--surface)] border border-[var(--border)] px-4 py-3 flex items-center justify-between"
+              className="cv-auto min-h-[56px] rounded-[20px] bg-[var(--surface)] border border-[var(--border)] px-4 py-3 flex items-center justify-between"
             >
               <div>
                 <p className="font-bold text-sm">{ex.name}</p>

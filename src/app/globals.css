@@ -54,7 +54,7 @@
     padding: 0;
     background-color: var(--bg);
     color: var(--text);
-    font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
     overflow: hidden;
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
@@ -71,8 +71,30 @@
   h2,
   h3,
   .font-heading {
-    font-family: var(--font-plus-jakarta-sans), var(--font-inter), system-ui, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
   }
+
+  button,
+  a,
+  [role="button"],
+  [role="radio"],
+  [role="switch"],
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  button,
+  a,
+  nav {
+    -webkit-touch-callout: none;
+  }
+}
+
+.cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
 }
 
 .tabular-nums {
@@ -85,7 +107,7 @@
 }
 
 .animate-flame {
-  animation: flame-pulse 1.8s ease-in-out infinite;
+  animation: flame-pulse 650ms ease-in-out 2;
 }
 
 @keyframes confetti-fall {
@@ -106,6 +128,7 @@
 
 .animate-countdown-pop {
   animation: countdown-pop 620ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
 }
 
 @keyframes countdown-ring {
@@ -115,6 +138,7 @@
 
 .animate-countdown-ring {
   animation: countdown-ring 620ms ease-out forwards;
+  will-change: transform, opacity;
 }
 
 @keyframes streak-ignite {
@@ -215,6 +239,7 @@
 
 .animate-sheet-up {
   animation: sheet-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
 }
 
 @keyframes toast-in {
@@ -224,6 +249,16 @@
 
 .animate-toast-in {
   animation: toast-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes splash-bar {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(260%); }
+}
+
+.animate-splash-bar {
+  animation: splash-bar 1.3s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

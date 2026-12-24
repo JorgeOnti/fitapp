@@ -12,10 +12,15 @@ import { undoWildcard, useWildcard as applyWildcardAction } from '@/server/actio
 import { startSession } from '@/server/actions/workout';
 
 const BottomSlotContext = createContext<HTMLDivElement | null>(null);
+const ModalSlotContext = createContext<HTMLDivElement | null>(null);
 
 export function AppBottomSlot({ children }: { children: ReactNode }) {
   const slot = useContext(BottomSlotContext);
   return slot ? createPortal(children, slot) : null;
+}
+
+export function useModalSlot(): HTMLDivElement | null {
+  return useContext(ModalSlotContext);
 }
 
 interface AppShellProps {
@@ -31,6 +36,7 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
   const [quickOpen, setQuickOpen] = useState(false);
   const [optimisticNav, setOptimisticNav] = useState<{ from: string; to: string } | null>(null);
   const [bottomSlotEl, setBottomSlotEl] = useState<HTMLDivElement | null>(null);
+  const [modalSlotEl, setModalSlotEl] = useState<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -44,12 +50,14 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
       timer = setTimeout(() => {
         const tag = document.activeElement?.tagName;
         if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
-          window.scrollTo(0, 0);
+          if (window.scrollY !== 0 || window.scrollX !== 0) {
+            window.scrollTo(0, 0);
+          }
         }
       }, 80);
     };
     document.addEventListener('focusout', resetViewport);
-    window.visualViewport?.addEventListener('resize', resetViewport);
+    window.visualViewport?.addEventListener('resize', resetViewport, { passive: true });
     return () => {
       if (timer) clearTimeout(timer);
       document.removeEventListener('focusout', resetViewport);
@@ -67,7 +75,7 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
       router.push(`/entreno/${activeSession.id}`);
       return;
     }
-    const res = await startSession({ planDayId: null, light: false });
+    const res = await startSession({ planDayId: null, light: false, includeGhosts: false });
     if (res.ok) {
       if (!res.data.resumed && typeof window !== 'undefined') {
         window.sessionStorage.setItem('fitapp:countdown', res.data.sessionId);
@@ -106,8 +114,9 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
   ];
 
   return (
-    <BottomSlotContext.Provider value={bottomSlotEl}>
-      <div className="h-full w-full flex flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
+    <ModalSlotContext.Provider value={modalSlotEl}>
+      <BottomSlotContext.Provider value={bottomSlotEl}>
+        <div className="h-full w-full flex flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
         <div className="shrink-0 bg-[var(--bg)]" style={{ height: 'env(safe-area-inset-top)' }} />
 
         <div
@@ -232,7 +241,9 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
         </div>
       </BottomSheet>
       </div>
-    </BottomSlotContext.Provider>
+      </BottomSlotContext.Provider>
+      <div ref={setModalSlotEl} />
+    </ModalSlotContext.Provider>
   );
 }
 

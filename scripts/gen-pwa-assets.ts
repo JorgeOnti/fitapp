@@ -121,11 +121,144 @@ function buildMinimalMp3(): Buffer {
   return Buffer.concat([frame, frame, frame, frame]);
 }
 
+function encodePng(width: number, height: number, raw: Buffer): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const idat = zlib.deflateSync(raw, { level: 6 });
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return Buffer.concat([signature, chunk('IHDR', ihdr), chunk('IDAT', idat), chunk('IEND', Buffer.alloc(0))]);
+}
+
+function renderSplash(width: number, height: number): Buffer {
+  const stride = width * 4 + 1;
+  const raw = Buffer.alloc(stride * height);
+  const cx = width / 2;
+  const cy = height / 2;
+  const iconSize = Math.round(Math.min(width, height) * 0.34);
+  const rInner = iconSize / 2;
+  const glowRadius = iconSize * 0.95;
+
+  const bgR = 0x0f;
+  const bgG = 0x11;
+  const bgB = 0x15;
+  const coral: [number, number, number] = [0xff, 0x6b, 0x6b];
+  const menta: [number, number, number] = [0x2e, 0xd3, 0xa0];
+  const gold: [number, number, number] = [0xff, 0xd1, 0x66];
+  const barColor: [number, number, number] = [0xf3, 0xf4, 0xf6];
+
+  const yMin = Math.max(0, Math.floor(cy - glowRadius));
+  const yMax = Math.min(height - 1, Math.ceil(cy + glowRadius));
+  const xMin = Math.max(0, Math.floor(cx - glowRadius));
+  const xMax = Math.min(width - 1, Math.ceil(cx + glowRadius));
+
+  // Fill entire background once with solid #0F1115 (alpha 255).
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * stride;
+    raw[rowStart] = 0;
+    for (let x = 0; x < width; x++) {
+      const px = rowStart + 1 + x * 4;
+      raw[px] = bgR;
+      raw[px + 1] = bgG;
+      raw[px + 2] = bgB;
+      raw[px + 3] = 255;
+    }
+  }
+
+  // Draw subtle radial glow + centered FitApp Dúo emblem.
+  for (let y = yMin; y <= yMax; y++) {
+    const rowStart = y * stride;
+    const dy = y - cy;
+    const ny = dy / rInner;
+    for (let x = xMin; x <= xMax; x++) {
+      const dx = x - cx;
+      const dist = Math.hypot(dx, dy);
+      if (dist > glowRadius) continue;
+
+      let r = bgR;
+      let g = bgG;
+      let b = bgB;
+
+      // Soft coral/menta ambient glow behind emblem
+      const glow = Math.pow(1 - dist / glowRadius, 2.2) * 0.22;
+      const t = Math.min(1, Math.max(0, (dx / glowRadius + 1) / 2));
+      r = Math.round(bgR + (coral[0] * (1 - t) + menta[0] * t - bgR) * glow);
+      g = Math.round(bgG + (coral[1] * (1 - t) + menta[1] * t - bgG) * glow);
+      b = Math.round(bgB + (coral[2] * (1 - t) + menta[2] * t - bgB) * glow);
+
+      // Subtle inner circular card
+      if (dist <= rInner * 1.12) {
+        r = 0x18;
+        g = 0x1b;
+        b = 0x22;
+      }
+
+      // Couple gradient ring
+      const ringDist = Math.abs(dist - rInner * 0.88);
+      if (ringDist <= rInner * 0.13) {
+        const rt = Math.min(1, Math.max(0, (dx / (rInner * 0.88) + 1) / 2));
+        r = Math.round(coral[0] * (1 - rt) + menta[0] * rt);
+        g = Math.round(coral[1] * (1 - rt) + menta[1] * rt);
+        b = Math.round(coral[2] * (1 - rt) + menta[2] * rt);
+      }
+
+      // Centered dumbbell
+      const nx = dx / rInner;
+      const onBar = Math.abs(ny) <= 0.095 && Math.abs(nx) <= 0.56;
+      const onLeftPlate = Math.abs(ny) <= 0.34 && nx >= -0.58 && nx <= -0.36;
+      const onRightPlate = Math.abs(ny) <= 0.34 && nx >= 0.36 && nx <= 0.58;
+      const onLeftCap = Math.abs(ny) <= 0.24 && nx >= -0.70 && nx < -0.58;
+      const onRightCap = Math.abs(ny) <= 0.24 && nx > 0.58 && nx <= 0.70;
+
+      if (onLeftPlate || onLeftCap) {
+        [r, g, b] = coral;
+      } else if (onRightPlate || onRightCap) {
+        [r, g, b] = menta;
+      } else if (onBar) {
+        [r, g, b] = barColor;
+      }
+
+      // Gold spark above dumbbell
+      if (Math.hypot(nx, ny + 0.42) <= 0.095) {
+        [r, g, b] = gold;
+      }
+
+      const px = rowStart + 1 + x * 4;
+      raw[px] = r;
+      raw[px + 1] = g;
+      raw[px + 2] = b;
+    }
+  }
+
+  return encodePng(width, height, raw);
+}
+
+const SPLASH_SPECS: readonly [number, number][] = [
+  [1320, 2868], // iPhone 16/17 Pro Max
+  [1206, 2622], // iPhone 16/17 Pro
+  [1290, 2796], // iPhone 14 Pro Max / 15 Plus / 15 Pro Max / 16 Plus
+  [1179, 2556], // iPhone 14 Pro / 15 / 15 Pro / 16
+  [1284, 2778], // iPhone 12/13 Pro Max / 14 Plus
+  [1170, 2532], // iPhone 12/13/14
+  [1125, 2436], // iPhone X/XS/11 Pro/12-13 mini
+  [1242, 2688], // iPhone XS Max/11 Pro Max
+  [828, 1792],  // iPhone XR/11
+  [750, 1334],  // iPhone SE/8
+];
+
 const root = process.cwd();
 const iconsDir = path.join(root, 'public', 'icons');
 const soundsDir = path.join(root, 'public', 'sounds');
+const splashDir = path.join(root, 'public', 'splash');
 fs.mkdirSync(iconsDir, { recursive: true });
 fs.mkdirSync(soundsDir, { recursive: true });
+fs.mkdirSync(splashDir, { recursive: true });
 
 fs.writeFileSync(path.join(iconsDir, 'icon-192.png'), renderIcon(192, false));
 fs.writeFileSync(path.join(iconsDir, 'icon-512.png'), renderIcon(512, false));
@@ -133,4 +266,8 @@ fs.writeFileSync(path.join(iconsDir, 'maskable-512.png'), renderIcon(512, true))
 fs.writeFileSync(path.join(iconsDir, 'apple-touch-icon.png'), renderIcon(180, false));
 fs.writeFileSync(path.join(soundsDir, 'rest-done.mp3'), buildMinimalMp3());
 
-console.log('Generated PWA icons & rest chime in public/.');
+for (const [w, h] of SPLASH_SPECS) {
+  fs.writeFileSync(path.join(splashDir, `splash-${w}x${h}.png`), renderSplash(w, h));
+}
+
+console.log(`Generated PWA icons, ${SPLASH_SPECS.length} iOS splash screens & rest chime in public/.`);

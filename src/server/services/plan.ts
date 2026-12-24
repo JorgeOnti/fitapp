@@ -9,7 +9,7 @@ import type { TablesUpdate } from '@/types/database';
 import { requireUser } from '../auth';
 import type { ServerContext } from '../context';
 import { fail, ok, type ActionResult } from '../types';
-import { loadCustomCatalog } from './helpers';
+import { mapExerciseRow } from './helpers';
 
 const customExerciseSchema = z.object({
   name: z.string().trim().min(1).max(60),
@@ -95,17 +95,21 @@ export async function swapExerciseService(
   const auth = await requireUser(ctx);
   if (!auth.ok) return auth;
 
-  const { data: pe } = await ctx.supabase
-    .from('plan_exercises')
-    .select('id, plan_day_id, user_id')
-    .eq('id', input.planExerciseId)
-    .eq('user_id', auth.data.userId)
-    .single();
+  const [{ data: pe }, { data: ex }] = await Promise.all([
+    ctx.supabase
+      .from('plan_exercises')
+      .select('id, plan_day_id, user_id')
+      .eq('id', input.planExerciseId)
+      .eq('user_id', auth.data.userId)
+      .single(),
+    ctx.supabase
+      .from('exercises')
+      .select('id, owner_id')
+      .eq('id', input.exerciseId)
+      .maybeSingle(),
+  ]);
   if (!pe) return fail('NOT_FOUND', 'Ejercicio no encontrado.');
-
-  const catalog = await loadCustomCatalog(ctx, auth.data.userId);
-  const ex = catalog.allExercises.get(input.exerciseId);
-  if (!ex || (ex.ownerId !== null && ex.ownerId !== auth.data.userId)) {
+  if (!ex || (ex.owner_id !== null && ex.owner_id !== auth.data.userId)) {
     return fail('FORBIDDEN', 'Ejercicio no disponible.');
   }
 
@@ -134,24 +138,28 @@ export async function addPlanExerciseService(
   const auth = await requireUser(ctx);
   if (!auth.ok) return auth;
 
-  const { data: day } = await ctx.supabase
-    .from('plan_days')
-    .select('id, plan_id, user_id, template, kind')
-    .eq('id', input.planDayId)
-    .eq('user_id', auth.data.userId)
-    .single();
+  const [{ data: day }, { data: exRow }, { data: existing }] = await Promise.all([
+    ctx.supabase
+      .from('plan_days')
+      .select('id, plan_id, user_id, template, kind')
+      .eq('id', input.planDayId)
+      .eq('user_id', auth.data.userId)
+      .single(),
+    ctx.supabase.from('exercises').select('*').eq('id', input.exerciseId).maybeSingle(),
+    ctx.supabase.from('plan_exercises').select('position').eq('plan_day_id', input.planDayId),
+  ]);
   if (!day || day.kind !== 'fuerza') return fail('NOT_FOUND', 'Sesión no encontrada.');
 
-  const catalog = await loadCustomCatalog(ctx, auth.data.userId);
-  const ex = catalog.allExercises.get(input.exerciseId);
+  const ex = exRow ? mapExerciseRow(exRow) : null;
   if (!ex || (ex.ownerId !== null && ex.ownerId !== auth.data.userId)) {
     return fail('FORBIDDEN', 'Ejercicio no disponible.');
   }
 
-  const [{ data: existing }, { data: plan }] = await Promise.all([
-    ctx.supabase.from('plan_exercises').select('position').eq('plan_day_id', day.id),
-    ctx.supabase.from('weekly_plans').select('survey_id').eq('id', day.plan_id).single(),
-  ]);
+  const { data: plan } = await ctx.supabase
+    .from('weekly_plans')
+    .select('survey_id')
+    .eq('id', day.plan_id)
+    .single();
   let focus: 'fuerza' | 'hipertrofia' | 'mantenerme' | 'ligera' = 'mantenerme';
   if (plan?.survey_id) {
     const { data: surv } = await ctx.supabase
