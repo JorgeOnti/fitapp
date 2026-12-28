@@ -14,7 +14,8 @@ export default async function PlanCurrentWeekPage({
   const authRes = await requireUser(ctx);
   if (!authRes.ok) redirect('/login');
   const auth = authRes.data;
-  const weekStart = weekStartOf(localDate(ctx.now(), auth.couple.timezone));
+  const today = localDate(ctx.now(), auth.couple.timezone);
+  const weekStart = weekStartOf(today);
   const sp = await searchParams;
   const planView = await getWeekPlan(weekStart, sp.u, ctx);
   if (!planView) redirect('/login');
@@ -22,6 +23,7 @@ export default async function PlanCurrentWeekPage({
   return (
     <PlanViewClient
       planView={planView}
+      today={today}
       myUserId={auth.userId}
       partnerId={auth.partner?.id ?? null}
       partnerName={auth.partner?.display_name ?? null}

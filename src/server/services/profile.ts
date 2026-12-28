@@ -27,6 +27,7 @@ const onboardingSchema = z.object({
 const updateProfileSchema = z.object({
   displayName: z.string().trim().min(1).max(30).optional(),
   avatarEmoji: z.string().min(1).max(16).optional(),
+  avatarPath: z.string().min(1).max(300).nullable().optional(),
   accentColor: z.enum(['coral', 'ambar', 'menta', 'cielo', 'lavanda', 'rosa']).optional(),
   weightUnit: z.enum(['kg', 'lb']).optional(),
   theme: z.enum(['dark', 'light']).optional(),
@@ -135,6 +136,15 @@ export async function updateProfileService(
   const patch: TablesUpdate<'profiles'> = {};
   if (d.displayName !== undefined) patch.display_name = d.displayName;
   if (d.avatarEmoji !== undefined) patch.avatar_emoji = d.avatarEmoji;
+  if (d.avatarPath !== undefined) {
+    if (d.avatarPath !== null) {
+      const expectedPrefix = `${auth.data.couple.id}/${auth.data.userId}/avatar/`;
+      if (!d.avatarPath.startsWith(expectedPrefix) || d.avatarPath.includes('..')) {
+        return fail('FORBIDDEN', 'Ruta de imagen inválida.');
+      }
+    }
+    patch.avatar_path = d.avatarPath;
+  }
   if (d.accentColor !== undefined) patch.accent_color = d.accentColor;
   if (d.weightUnit !== undefined) patch.weight_unit = d.weightUnit;
   if (d.theme !== undefined) patch.theme = d.theme;
@@ -149,9 +159,18 @@ export async function updateProfileService(
     if (error.code === '23505') return fail('CONFLICT', 'Ese color ya lo usa tu pareja.');
     return fail('INTERNAL', 'No pudimos actualizar tu perfil.');
   }
+
+  const oldPath = auth.data.profile.avatar_path;
+  if (d.avatarPath !== undefined && oldPath && oldPath !== d.avatarPath) {
+    await ctx.supabase.storage.from('photos').remove([oldPath]).catch(() => {});
+  }
+
   ctx.revalidate('/(app)');
   ctx.revalidate('/');
+  ctx.revalidate('/pareja');
+  ctx.revalidate('/ajustes');
   ctx.revalidate('/ajustes/perfil');
+  ctx.revalidate('/progreso');
   return ok({ updated: true });
 }
 

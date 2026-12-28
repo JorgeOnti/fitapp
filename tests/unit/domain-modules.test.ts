@@ -328,6 +328,64 @@ describe('UT-STK-* / UT-BAL / UT-MOT / UT-HM / UT-GOAL', () => {
         '2026-12-22'
       )
     ).toBe(1);
+
+    // Días de descanso visitados: extienden racha activa pero no inician desde 0 ni reviven racha rota.
+    expect(
+      dayStatus(
+        {
+          date: '2026-12-25',
+          hasPlan: true,
+          plannedActive: false,
+          completedStrengthWorkSets: 0,
+          sportMinutesMax: 0,
+          totalCardioMinutes: 0,
+          hasWildcard: false,
+          visited: true,
+        },
+        '2026-12-25'
+      )
+    ).toBe('descanso_visitado');
+    expect(
+      individualStreak(
+        [
+          { date: '2026-12-21', status: 'descanso_visitado' },
+          { date: '2026-12-22', status: 'activo' },
+          { date: '2026-12-23', status: 'descanso_visitado' },
+          { date: '2026-12-24', status: 'descanso' },
+        ],
+        '2026-12-24'
+      )
+    ).toBe(2);
+    expect(
+      sharedStreak(
+        [
+          { date: '2026-12-21', status: 'activo' },
+          { date: '2026-12-22', status: 'descanso_visitado' },
+          { date: '2026-12-23', status: 'descanso_visitado' },
+        ],
+        [
+          { date: '2026-12-21', status: 'activo' },
+          { date: '2026-12-22', status: 'descanso_visitado' },
+          { date: '2026-12-23', status: 'descanso' },
+        ],
+        '2026-12-23'
+      )
+    ).toBe(2);
+    expect(
+      sharedStreak(
+        [
+          { date: '2026-12-21', status: 'activo' },
+          { date: '2026-12-22', status: 'fallado' },
+          { date: '2026-12-23', status: 'descanso_visitado' },
+        ],
+        [
+          { date: '2026-12-21', status: 'activo' },
+          { date: '2026-12-22', status: 'activo' },
+          { date: '2026-12-23', status: 'descanso_visitado' },
+        ],
+        '2026-12-23'
+      )
+    ).toBe(0);
   });
 
   it('UT-STK-04: wildcard month reset and window rules', () => {

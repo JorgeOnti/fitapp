@@ -29,6 +29,7 @@ function createMockProfile(id: string, accent: 'coral' | 'menta') {
     couple_id: COUPLE_ID,
     display_name: id === USER_ID ? 'Ana' : 'Luis',
     avatar_emoji: '🦊',
+    avatar_path: null,
     accent_color: accent,
     weight_unit: 'kg' as const,
     theme: 'dark' as const,
@@ -580,6 +581,7 @@ describe('PERF: Round 2 query & service roundtrips', () => {
     const auth: AuthenticatedContext = {
       userId: USER_ID,
       profile: createMockProfile(USER_ID, 'coral'),
+      avatarUrl: null,
       couple: {
         id: COUPLE_ID,
         name: 'Equipo',
@@ -596,6 +598,7 @@ describe('PERF: Round 2 query & service roundtrips', () => {
         updated_at: '2026-12-01T00:00:00Z',
       },
       partner: createMockProfile(PARTNER_ID, 'menta'),
+      partnerAvatarUrl: null,
       partnerPrivacy: null,
     };
 

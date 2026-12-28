@@ -3,7 +3,7 @@
   "regions": ["cle1"],
   "schedules": {
     "survey-reminder": {
-      "schedule": "0 19 * * 0",
+      "schedule": "0 9 * * 0",
       "timezone": "America/Mexico_City",
       "path": "/api/cron/survey-reminder",
       "requestMethod": "POST"

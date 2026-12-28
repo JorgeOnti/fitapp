@@ -57,7 +57,7 @@ const sportLoggedSchema = z
 
 const cardioLoggedSchema = z
   .object({
-    cardio_type: z.enum(['caminata', 'trote', 'bici', 'eliptica', 'remo', 'cuerda', 'hiit']),
+    cardio_type: z.enum(['caminata', 'trote', 'bici', 'eliptica', 'escalera', 'remo', 'cuerda', 'hiit']),
     minutes: z.number().int().min(1).max(300),
     intensity: z.enum(['suave', 'moderada', 'intensa']),
     distance_km: z.number().positive().max(500).nullable().optional(),

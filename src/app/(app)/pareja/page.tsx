@@ -110,7 +110,12 @@ export default async function CouplePage() {
                 className="cv-auto rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 space-y-2.5"
               >
                 <div className="flex items-center gap-2.5">
-                  <PartnerAvatar emoji={ev.actor.avatarEmoji} color={ev.actor.accentColor} size="sm" />
+                  <PartnerAvatar
+                    emoji={ev.actor.avatarEmoji}
+                    photoUrl={ev.actor.avatarUrl}
+                    color={ev.actor.accentColor}
+                    size="sm"
+                  />
                   <div className="min-w-0">
                     <p className="text-sm font-bold truncate">
                       {ev.actor.displayName}{' '}

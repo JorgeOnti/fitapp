@@ -116,6 +116,18 @@ export default async function ProgressPage({
         <span>🛋️ Comodines: {streaks.wildcardsRemaining}</span>
       </section>
 
+      <Link
+        href="/progreso/wrapped"
+        prefetch={true}
+        className="min-h-[56px] rounded-[20px] bg-gradient-to-r from-[var(--accent)]/20 via-[var(--surface)] to-[var(--partner-accent)]/20 border border-[var(--accent)]/40 px-4 flex items-center justify-between font-bold text-sm"
+      >
+        <span className="inline-flex items-center gap-2">
+          <span aria-hidden="true">✨</span>
+          Wrapped semanal
+        </span>
+        <ChevronRight className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+      </Link>
+
       <div className="grid grid-cols-2 gap-2.5">
         {([
           ['/progreso/fuerza', '💪', 'Fuerza'],

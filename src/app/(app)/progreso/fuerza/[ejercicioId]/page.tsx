@@ -5,6 +5,14 @@ import { requireUser } from '@/server/auth';
 import { getDefaultServerContext } from '@/server/context';
 import { getExerciseProgress } from '@/server/queries/stats';
 
+const PR_KIND_LABELS: Record<string, string> = {
+  peso: 'Peso',
+  e1rm: 'e1RM',
+  volumen: 'Volumen',
+  reps: 'Máx reps',
+  tiempo: 'Máx tiempo',
+};
+
 export default async function ExerciseProgressPage({
   params,
   searchParams,
@@ -23,7 +31,23 @@ export default async function ExerciseProgressPage({
   const prog = await getExerciseProgress(ejercicioId, targetUserId, ctx);
   if (!prog || !prog.exercise) redirect('/progreso/fuerza');
 
-  const maxE1rm = Math.max(1, ...prog.points.map((p) => p.e1rmDisplay ?? p.maxWeightDisplay ?? p.volume));
+  const lt = prog.loadType;
+  const hasAnyAddedWeight = prog.points.some((p) => p.maxWeightLabel !== null);
+  const historyTitle =
+    lt === 'tiempo'
+      ? 'Historial (tiempo)'
+      : lt === 'corp' || lt === 'liga'
+        ? hasAnyAddedWeight
+          ? `Historial (reps / ${prog.viewerUnit})`
+          : 'Historial (reps)'
+        : `Historial (${prog.viewerUnit})`;
+
+  const metricForPoint = (p: (typeof prog.points)[number]) => {
+    if (lt === 'tiempo') return p.maxSeconds || p.totalSeconds || p.volume;
+    if (lt === 'corp' || lt === 'liga') return p.maxWeightDisplay ?? (p.maxReps || p.totalReps || p.volume);
+    return p.e1rmDisplay ?? p.maxWeightDisplay ?? p.volume;
+  };
+  const maxMetric = Math.max(1, ...prog.points.map(metricForPoint));
 
   return (
     <main className="space-y-4">
@@ -58,19 +82,26 @@ export default async function ExerciseProgressPage({
         <EmptyState emoji="📈" title="Sin sesiones aún" />
       ) : (
         <section className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 space-y-3">
-          <h2 className="text-sm font-bold">Historial ({prog.viewerUnit})</h2>
+          <h2 className="text-sm font-bold">{historyTitle}</h2>
           <div className="space-y-2">
             {prog.points.map((pt) => {
-              const metric = pt.e1rmDisplay ?? pt.maxWeightDisplay ?? pt.volume;
-              const pct = Math.max(8, Math.round((metric / maxE1rm) * 100));
+              const metric = metricForPoint(pt);
+              const pct = Math.max(8, Math.round((metric / maxMetric) * 100));
+              let valueLabel: string;
+              if (lt === 'tiempo') {
+                valueLabel = `${pt.maxSeconds} s máx · ${pt.totalSeconds} s total`;
+              } else if (lt === 'corp' || lt === 'liga') {
+                valueLabel = `${pt.maxReps} reps máx · ${pt.totalReps} reps total${pt.maxWeightLabel ? ` · +${pt.maxWeightLabel}` : ''}`;
+              } else if (pt.maxWeightLabel) {
+                valueLabel = `${pt.maxWeightLabel}${pt.e1rmLabel ? ` · e1RM ${pt.e1rmLabel}` : ''}`;
+              } else {
+                valueLabel = `${pt.totalReps} reps`;
+              }
               return (
                 <div key={pt.sessionId} className="space-y-1">
-                  <div className="flex justify-between text-xs tabular-nums">
-                    <span className="text-[var(--text-muted)]">{pt.date}</span>
-                    <span className="font-bold">
-                      {pt.maxWeightLabel ?? `${pt.volume}`}
-                      {pt.e1rmDisplay ? ` · e1RM ${pt.e1rmDisplay} ${prog.viewerUnit}` : ''}
-                    </span>
+                  <div className="flex justify-between gap-2 text-xs tabular-nums">
+                    <span className="text-[var(--text-muted)] shrink-0">{pt.date}</span>
+                    <span className="font-bold text-right">{valueLabel}</span>
                   </div>
                   <div className="h-2.5 rounded-full bg-[var(--surface-2)] overflow-hidden">
                     <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${pct}%` }} />
@@ -87,7 +118,7 @@ export default async function ExerciseProgressPage({
           <h2 className="text-sm font-bold">🏅 Récords personales</h2>
           {prog.prs.map((pr) => (
             <div key={pr.id} className="flex justify-between text-sm tabular-nums">
-              <span className="text-[var(--text-muted)]">{pr.kind}</span>
+              <span className="text-[var(--text-muted)]">{PR_KIND_LABELS[pr.kind] ?? pr.kind}</span>
               <span className="font-bold text-[var(--pr-gold)]">{pr.displayLabel}</span>
             </div>
           ))}

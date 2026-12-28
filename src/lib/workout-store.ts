@@ -39,7 +39,7 @@ export interface LocalExerciseState {
 
 export interface LocalCardioEntry {
   id: string;
-  cardioType: 'caminata' | 'trote' | 'bici' | 'eliptica' | 'remo' | 'cuerda' | 'hiit';
+  cardioType: 'caminata' | 'trote' | 'bici' | 'eliptica' | 'escalera' | 'remo' | 'cuerda' | 'hiit';
   minutes: number;
   intensity: 'suave' | 'moderada' | 'intensa';
 }

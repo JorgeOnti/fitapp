@@ -44,7 +44,7 @@ export type SyncOp =
       id: string;
       sessionId: string | null;
       date: string;
-      cardioType: 'caminata' | 'trote' | 'bici' | 'eliptica' | 'remo' | 'cuerda' | 'hiit';
+      cardioType: 'caminata' | 'trote' | 'bici' | 'eliptica' | 'escalera' | 'remo' | 'cuerda' | 'hiit';
       minutes: number;
       intensity: 'suave' | 'moderada' | 'intensa';
     }

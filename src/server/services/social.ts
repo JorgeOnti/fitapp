@@ -35,20 +35,34 @@ export async function toggleReactionService(
   if (!auth.ok) return auth;
   if (!auth.data.partner) return fail('CONFLICT', 'Aún no tienes pareja vinculada.');
 
-  const { data: existing } = await ctx.supabase
+  const { data: existingRows } = await ctx.supabase
     .from('reactions')
-    .select('id')
+    .select('id, emoji')
     .eq('user_id', auth.data.userId)
     .eq('target_type', input.targetType)
-    .eq('target_id', input.targetId)
-    .eq('emoji', input.emoji)
-    .maybeSingle();
+    .eq('target_id', input.targetId);
 
-  if (existing) {
-    await ctx.supabase.from('reactions').delete().eq('id', existing.id);
+  const sameEmoji = (existingRows ?? []).find((r) => r.emoji === input.emoji);
+  if (sameEmoji) {
+    await ctx.supabase
+      .from('reactions')
+      .delete()
+      .eq('user_id', auth.data.userId)
+      .eq('target_type', input.targetType)
+      .eq('target_id', input.targetId);
     ctx.revalidate('/');
     ctx.revalidate('/pareja');
     return ok({ active: false });
+  }
+
+  // RLS on reactions allows select/insert/delete (no update), so replace via delete + insert.
+  if ((existingRows ?? []).length > 0) {
+    await ctx.supabase
+      .from('reactions')
+      .delete()
+      .eq('user_id', auth.data.userId)
+      .eq('target_type', input.targetType)
+      .eq('target_id', input.targetId);
   }
 
   const partnerId = auth.data.partner.id;
@@ -150,6 +164,7 @@ export async function saveMotivationMessageService(
       .single();
     if (error || !data) return fail('INTERNAL', 'No pudimos actualizar tu mensaje.');
     ctx.revalidate('/ajustes/reacciones-y-mensajes');
+    ctx.revalidate('/');
     return ok({ id: data.id });
   }
 
@@ -173,6 +188,7 @@ export async function saveMotivationMessageService(
     .single();
   if (error || !data) return fail('INTERNAL', 'No pudimos guardar tu mensaje.');
   ctx.revalidate('/ajustes/reacciones-y-mensajes');
+  ctx.revalidate('/');
   return ok({ id: data.id });
 }
 
@@ -188,6 +204,7 @@ export async function deleteMotivationMessageService(
     .eq('id', id)
     .eq('author_id', auth.data.userId);
   ctx.revalidate('/ajustes/reacciones-y-mensajes');
+  ctx.revalidate('/');
   return ok({ deleted: true });
 }
 

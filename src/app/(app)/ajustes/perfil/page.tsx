@@ -7,7 +7,7 @@ export default async function ProfileSettingsPage() {
   const ctx = await getDefaultServerContext();
   const authRes = await requireUser(ctx);
   if (!authRes.ok) redirect('/login');
-  const { profile, partner, userId } = authRes.data;
+  const { profile, avatarUrl, partner, couple, userId } = authRes.data;
   const { data: nutr } = await ctx.supabase
     .from('nutrition_settings')
     .select('kcal_goal')
@@ -15,6 +15,10 @@ export default async function ProfileSettingsPage() {
     .maybeSingle();
   return (
     <ProfileSettingsClient
+      coupleId={couple.id}
+      userId={userId}
+      initialAvatarUrl={avatarUrl}
+      initialAvatarPath={profile.avatar_path}
       initial={{
         displayName: profile.display_name,
         avatarEmoji: profile.avatar_emoji,

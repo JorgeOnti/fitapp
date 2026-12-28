@@ -15,7 +15,7 @@ import { formatWeight, fromKg } from '@/domain/units';
 import type { Tables } from '@/types/database';
 import { requireUser } from '../auth';
 import { getDefaultServerContext, type ServerContext } from '../context';
-import { loadSharedStreakSummary } from '../services/goals';
+import { loadSharedStreakSummary, recordDailyVisit } from '../services/goals';
 import {
   loadExercisesCatalogRows,
   loadSportsCatalogRows,
@@ -152,11 +152,17 @@ export interface ExerciseProgressPoint {
   maxWeightLabel: string | null;
   e1rmKg: number | null;
   e1rmDisplay: number | null;
+  e1rmLabel: string | null;
+  maxReps: number;
+  totalReps: number;
+  maxSeconds: number;
+  totalSeconds: number;
   volume: number;
 }
 
 export interface ExerciseProgressView {
   exercise: Tables<'exercises'> | null;
+  loadType: Tables<'exercises'>['load_type'];
   targetUserId: string;
   viewerUnit: 'kg' | 'lb';
   points: ExerciseProgressPoint[];
@@ -214,9 +220,23 @@ export async function getExerciseProgress(
       const ws = se.workout_sessions as unknown as { date: string };
       let maxW: number | null = null;
       let maxE1: number | null = null;
+      let maxReps = 0;
+      let totalReps = 0;
+      let maxSeconds = 0;
+      let totalSeconds = 0;
       for (const s of sets) {
-        if (s.weightKg !== null && (maxW === null || s.weightKg > maxW)) maxW = s.weightKg;
-        if (lt === 'ext') {
+        if (s.weightKg !== null && s.weightKg > 0 && (maxW === null || s.weightKg > maxW)) {
+          maxW = s.weightKg;
+        }
+        if (s.reps !== null && s.reps > 0) {
+          totalReps += s.reps;
+          if (s.reps > maxReps) maxReps = s.reps;
+        }
+        if (s.seconds !== null && s.seconds > 0) {
+          totalSeconds += s.seconds;
+          if (s.seconds > maxSeconds) maxSeconds = s.seconds;
+        }
+        if (lt === 'ext' && s.weightKg !== null && s.weightKg > 0) {
           const est = e1rm(s.weightKg, s.reps);
           if (est !== null && (maxE1 === null || est > maxE1)) maxE1 = est;
         }
@@ -229,6 +249,11 @@ export async function getExerciseProgress(
         maxWeightLabel: maxW !== null ? formatWeight(maxW, viewerUnit) : null,
         e1rmKg: maxE1,
         e1rmDisplay: maxE1 !== null ? fromKg(maxE1, viewerUnit) : null,
+        e1rmLabel: maxE1 !== null ? formatWeight(maxE1, viewerUnit) : null,
+        maxReps,
+        totalReps,
+        maxSeconds,
+        totalSeconds,
         volume: exerciseVolume(sets, lt),
       });
     }
@@ -238,6 +263,7 @@ export async function getExerciseProgress(
 
   return {
     exercise,
+    loadType: lt,
     targetUserId,
     viewerUnit,
     points,
@@ -420,7 +446,10 @@ export async function getStreaks(ctxOverride?: ServerContext) {
 
   const today = localDate(ctx.now(), auth.couple.timezone);
   const monthPrefix = today.slice(0, 7);
-  const summary = await loadSharedStreakSummary(ctx, auth, today);
+  await recordDailyVisit(ctx, auth.userId, today);
+  const summary = await loadSharedStreakSummary(ctx, auth, today, {
+    visitedTodayUserId: auth.userId,
+  });
 
   const usedInMonth = summary.myWildcardDates.filter(
     (d) => d >= `${monthPrefix}-01` && d <= `${monthPrefix}-31`

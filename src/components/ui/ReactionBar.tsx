@@ -46,10 +46,11 @@ export function ReactionBar({
   }, []);
 
   const handleToggle = async (emoji: string) => {
-    const exists = items.some((r) => r.user_id === myUserId && r.emoji === emoji);
+    const prev = items;
+    const exists = prev.some((r) => r.user_id === myUserId && r.emoji === emoji);
     const next = exists
-      ? items.filter((r) => !(r.user_id === myUserId && r.emoji === emoji))
-      : [...items, { user_id: myUserId, emoji }];
+      ? prev.filter((r) => r.user_id !== myUserId)
+      : [...prev.filter((r) => r.user_id !== myUserId), { user_id: myUserId, emoji }];
     setItems(next);
     if (!exists) {
       vibrate(15);
@@ -59,7 +60,7 @@ export function ReactionBar({
       burstTimerRef.current = setTimeout(() => setBurst(null), 750);
     }
     const res = await toggleReaction({ targetType, targetId, emoji });
-    if (!res.ok) setItems(items);
+    if (!res.ok) setItems(prev);
   };
 
   return (

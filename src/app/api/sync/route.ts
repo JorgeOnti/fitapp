@@ -55,7 +55,7 @@ const syncOpSchema = z.discriminatedUnion('op', [
     id: z.string().uuid(),
     sessionId: z.string().uuid().nullable(),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    cardioType: z.enum(['caminata', 'trote', 'bici', 'eliptica', 'remo', 'cuerda', 'hiit']),
+    cardioType: z.enum(['caminata', 'trote', 'bici', 'eliptica', 'escalera', 'remo', 'cuerda', 'hiit']),
     minutes: z.number().int().min(1).max(300),
     intensity: z.enum(['suave', 'moderada', 'intensa']),
   }),

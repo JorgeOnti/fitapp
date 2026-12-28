@@ -70,9 +70,9 @@ export async function runSurveyReminderJob(
     const res = await sendToUser(
       cand.userId,
       {
-        title: 'Tu semana en 10 segundos ⏱️',
-        body: 'Responde la encuesta y ten tu plan listo.',
-        url: '/encuesta',
+        title: 'Buenos días · Arma tu semana ☀️',
+        body: 'Responde la encuesta semanal en 10 s para crear tu plan.',
+        url: `/encuesta?semana=${cand.nextWeekStart}`,
         tag: `survey_reminder:${cand.nextWeekStart}`,
       },
       'survey_reminder',

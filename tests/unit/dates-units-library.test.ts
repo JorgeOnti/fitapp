@@ -76,11 +76,11 @@ describe('UT-UNIT-* unit conversions & rounding', () => {
 });
 
 describe('UT-LIB-* curated exercise library', () => {
-  it('UT-LIB-01: has exactly 69 numbered exercises with unique slugs and tips', () => {
-    expect(EXERCISE_LIBRARY).toHaveLength(69);
+  it('UT-LIB-01: has exactly 70 numbered exercises with unique slugs and tips', () => {
+    expect(EXERCISE_LIBRARY).toHaveLength(70);
     const numbers = EXERCISE_LIBRARY.map((e) => e.libraryNumber).sort((a, b) => (a ?? 0) - (b ?? 0));
-    expect(numbers).toEqual(Array.from({ length: 69 }, (_, i) => i + 1));
-    expect(new Set(EXERCISE_LIBRARY.map((e) => e.id)).size).toBe(69);
+    expect(numbers).toEqual(Array.from({ length: 70 }, (_, i) => i + 1));
+    expect(new Set(EXERCISE_LIBRARY.map((e) => e.id)).size).toBe(70);
     for (const ex of EXERCISE_LIBRARY) {
       expect(ex.techniqueTips.length).toBeGreaterThanOrEqual(2);
       expect(ex.techniqueTips.length).toBeLessThanOrEqual(3);

@@ -36,10 +36,28 @@ export interface GoalWithProgress extends Tables<'team_goals'> {
   progress: GoalProgressResult;
 }
 
+export async function recordDailyVisit(
+  ctx: ServerContext,
+  userId: string,
+  today: string
+): Promise<void> {
+  await memoizeOnContext(ctx, `visit:${userId}:${today}`, async () => {
+    try {
+      await ctx.supabase
+        .from('daily_visits')
+        .upsert({ user_id: userId, date: today }, { onConflict: 'user_id,date', ignoreDuplicates: true });
+    } catch {
+      // Ignore transient visit recording failures so Home never fails.
+    }
+    return true;
+  });
+}
+
 export async function loadSharedStreakSummary(
   ctx: ServerContext,
   auth: AuthenticatedContext,
-  today: string
+  today: string,
+  options?: { visitedTodayUserId?: string }
 ): Promise<{
   myCurrent: number;
   myBest: number;
@@ -56,9 +74,12 @@ export async function loadSharedStreakSummary(
   myWildcardDates: string[];
   myCompletedSessions: { id: string; date: string; started_at: string }[];
 }> {
-  return memoizeOnContext(ctx, `streaks:${auth.userId}:${today}`, async () => {
+  return memoizeOnContext(
+    ctx,
+    `streaks:${auth.userId}:${today}:${options?.visitedTodayUserId ?? ''}`,
+    async () => {
     const memberIds = auth.partner ? [auth.userId, auth.partner.id] : [auth.userId];
-    const [planDaysRes, sessRes, setsRes, sportLogsRes, sportsRows, cardioRes, wildRes, propRes] =
+    const [planDaysRes, sessRes, setsRes, sportLogsRes, sportsRows, cardioRes, wildRes, propRes, visitsRes] =
       await Promise.all([
         ctx.supabase.from('plan_days').select('user_id, date, kind').in('user_id', memberIds).lte('date', today),
         ctx.supabase
@@ -76,6 +97,11 @@ export async function loadSharedStreakSummary(
           .select('date, status')
           .eq('couple_id', auth.couple.id)
           .eq('status', 'accepted'),
+        ctx.supabase
+          .from('daily_visits')
+          .select('user_id, date')
+          .in('user_id', memberIds)
+          .lte('date', today),
       ]);
 
     const sportCat = new Map(sportsRows.map((s) => [s.id, s.category]));
@@ -122,6 +148,14 @@ export async function loadSharedStreakSummary(
       );
       for (const wd of wildcardDates) allDates.add(wd);
 
+      const visitedDates = new Set(
+        (visitsRes?.data ?? []).filter((v) => v.user_id === uid).map((v) => v.date)
+      );
+      if (options?.visitedTodayUserId === uid) {
+        visitedDates.add(today);
+      }
+      for (const vd of visitedDates) allDates.add(vd);
+
       return Array.from(allDates)
         .filter((d) => d <= today)
         .sort()
@@ -136,6 +170,7 @@ export async function loadSharedStreakSummary(
               sportMinutesMax: sportMaxByDate.get(date) ?? 0,
               totalCardioMinutes: cardioSumByDate.get(date) ?? 0,
               hasWildcard: wildcardDates.has(date),
+              visited: visitedDates.has(date),
             },
             today
           );

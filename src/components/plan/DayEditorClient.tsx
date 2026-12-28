@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowUp, Plus, Star, ThumbsDown, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowUp, Lock, Plus, Star, ThumbsDown, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
@@ -10,6 +10,7 @@ import { Chip } from '@/components/ui/Chip';
 import { ChipGroup } from '@/components/ui/ChipGroup';
 import { Stepper } from '@/components/ui/Stepper';
 import { useToast } from '@/components/ui/Toast';
+import { formatWeight } from '@/domain/units';
 import {
   addCardioBlock,
   addPlanExercise,
@@ -28,18 +29,70 @@ import type { Database, Tables } from '@/types/database';
 type CardioType = Database['public']['Enums']['cardio_type'];
 type CardioIntensity = Database['public']['Enums']['cardio_intensity'];
 
+const CARDIO_LABELS: Record<CardioType, string> = {
+  caminata: 'Caminata',
+  trote: 'Trote',
+  bici: 'Bici',
+  eliptica: 'Elíptica',
+  escalera: 'Escalera',
+  remo: 'Remo',
+  cuerda: 'Cuerda',
+  hiit: 'HIIT',
+};
+
+export interface PastDayActivity {
+  sessions: {
+    id: string;
+    title: string;
+    activeMinutes: number;
+    kcal: number;
+    exercises: {
+      id: string;
+      name: string;
+      loadType: Database['public']['Enums']['load_type'];
+      sets: {
+        id: string;
+        weightKg: number | null;
+        reps: number | null;
+        seconds: number | null;
+      }[];
+    }[];
+  }[];
+  cardioLogs: {
+    id: string;
+    cardioType: CardioType;
+    minutes: number;
+    intensity: CardioIntensity;
+    kcal: number;
+  }[];
+  sportLogs: {
+    id: string;
+    name: string;
+    emoji: string;
+    minutes: number;
+    kcal: number;
+  }[];
+  usedWildcard: boolean;
+}
+
 export function DayEditorClient({
   weekStart,
   day,
   catalog,
   initialFavorites,
   movableDates,
+  readOnly = false,
+  viewerUnit = 'kg',
+  pastActivity = null,
 }: {
   weekStart: string;
   day: PlanDayView;
   catalog: Tables<'exercises'>[];
   initialFavorites: string[];
   movableDates: string[];
+  readOnly?: boolean;
+  viewerUnit?: 'kg' | 'lb';
+  pastActivity?: PastDayActivity | null;
 }) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -158,6 +211,148 @@ export function DayEditorClient({
     }
   }
 
+  if (readOnly) {
+    const hasActivity = Boolean(
+      pastActivity &&
+        (pastActivity.sessions.length > 0 ||
+          pastActivity.cardioLogs.length > 0 ||
+          pastActivity.sportLogs.length > 0 ||
+          pastActivity.usedWildcard)
+    );
+    return (
+      <main className="space-y-4">
+        <header className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Link
+              href={`/plan/${weekStart}`}
+              aria-label="Volver al plan"
+              className="min-w-[44px] min-h-[44px] rounded-full bg-[var(--surface-2)] inline-flex items-center justify-center shrink-0"
+            >
+              <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+            </Link>
+            <div className="min-w-0">
+              <h1 className="text-lg font-extrabold font-heading truncate">
+                {day.title ?? day.template ?? (day.kind === 'descanso' ? 'Descanso' : 'Resumen del día')}
+              </h1>
+              <p className="text-xs text-[var(--text-muted)]">{day.date}</p>
+            </div>
+          </div>
+          <span className="rounded-full bg-[var(--surface-2)] border border-[var(--border)] px-3 py-1.5 text-xs font-semibold text-[var(--text-muted)] inline-flex items-center gap-1 shrink-0">
+            <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+            Solo lectura
+          </span>
+        </header>
+
+        <section className="space-y-2.5">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
+            Lo que hiciste
+          </h2>
+          {!hasActivity ? (
+            <div className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 text-sm text-[var(--text-muted)]">
+              Sin actividad registrada este día.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {pastActivity?.usedWildcard ? (
+                <div className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 text-sm font-semibold">
+                  🛋️ Usaste un comodín (día off)
+                </div>
+              ) : null}
+
+              {pastActivity?.sessions.map((sess) => (
+                <div
+                  key={sess.id}
+                  className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-bold text-sm">✅ {sess.title}</p>
+                    <span className="text-xs text-[var(--text-muted)] tabular-nums shrink-0">
+                      {sess.activeMinutes} min · ≈ {sess.kcal} kcal
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {sess.exercises.map((ex) => (
+                      <div key={ex.id} className="space-y-0.5">
+                        <p className="text-xs font-semibold">{ex.name}</p>
+                        <p className="text-xs text-[var(--text-muted)] tabular-nums">
+                          {ex.sets
+                            .map((s) => {
+                              if (ex.loadType === 'tiempo') return `${s.seconds ?? 0} s`;
+                              if (s.weightKg !== null && s.weightKg > 0) {
+                                return `${formatWeight(s.weightKg, viewerUnit)} × ${s.reps ?? 0}`;
+                              }
+                              return `${s.reps ?? 0} reps`;
+                            })
+                            .join(' · ')}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+
+              {pastActivity?.cardioLogs.map((c) => (
+                <div
+                  key={c.id}
+                  className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] px-4 py-3 flex items-center justify-between text-sm"
+                >
+                  <span className="font-semibold">
+                    🏃 {CARDIO_LABELS[c.cardioType]} · {c.intensity}
+                  </span>
+                  <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                    {c.minutes} min · ≈ {c.kcal} kcal
+                  </span>
+                </div>
+              ))}
+
+              {pastActivity?.sportLogs.map((sl) => (
+                <div
+                  key={sl.id}
+                  className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] px-4 py-3 flex items-center justify-between text-sm"
+                >
+                  <span className="font-semibold">
+                    {sl.emoji} {sl.name}
+                  </span>
+                  <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                    {sl.minutes} min · ≈ {sl.kcal} kcal
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {exercises.length > 0 || day.cardioBlocks.length > 0 ? (
+          <section className="space-y-2.5">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
+              Plan original
+            </h2>
+            {exercises.map((pe) => (
+              <div
+                key={pe.id}
+                className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-3.5"
+              >
+                <p className="font-bold text-sm truncate">{pe.exercise?.name ?? pe.exercise_id}</p>
+                <p className="text-xs text-[var(--text-muted)] tabular-nums">
+                  {pe.sets} × {pe.reps_min}-{pe.reps_max}
+                  {pe.exercise?.load_type === 'tiempo' ? ' s' : ''} · descanso {pe.rest_seconds} s
+                </p>
+              </div>
+            ))}
+            {day.cardioBlocks.map((cb) => (
+              <div
+                key={cb.id}
+                className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] px-4 py-3 text-sm font-semibold tabular-nums"
+              >
+                🏃 {CARDIO_LABELS[cb.cardio_type]} · {cb.minutes} min · {cb.intensity}
+              </div>
+            ))}
+          </section>
+        ) : null}
+      </main>
+    );
+  }
+
   return (
     <main className="space-y-4">
       <header className="flex items-center justify-between gap-2">
@@ -270,7 +465,7 @@ export function DayEditorClient({
               className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] px-4 py-3 flex items-center justify-between"
             >
               <span className="text-sm font-semibold tabular-nums">
-                🏃 {cb.cardio_type} · {cb.minutes} min · {cb.intensity}
+                🏃 {CARDIO_LABELS[cb.cardio_type]} · {cb.minutes} min · {cb.intensity}
               </span>
               <button
                 type="button"
@@ -488,9 +683,9 @@ export function DayEditorClient({
       <BottomSheet open={cardioOpen} onClose={() => setCardioOpen(false)} title="Bloque de cardio">
         <div className="space-y-4">
           <ChipGroup role="radiogroup" label="Tipo">
-            {(['caminata', 'trote', 'bici', 'eliptica', 'remo', 'cuerda', 'hiit'] as const).map((t) => (
+            {(['caminata', 'trote', 'bici', 'eliptica', 'escalera', 'remo', 'cuerda', 'hiit'] as const).map((t) => (
               <Chip key={t} radio selected={cardioType === t} onClick={() => setCardioType(t)}>
-                {t}
+                {CARDIO_LABELS[t]}
               </Chip>
             ))}
           </ChipGroup>

@@ -1,9 +1,9 @@
 'use client';
 
-import { ArrowRight, Play, RotateCcw, Sofa } from 'lucide-react';
+import { ArrowRight, Play, RotateCcw, Sofa, Sparkles, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { BigButton } from '@/components/ui/BigButton';
 import { Chip } from '@/components/ui/Chip';
 import { ChipGroup } from '@/components/ui/ChipGroup';
@@ -13,6 +13,7 @@ import { PrivacyLock } from '@/components/ui/PrivacyLock';
 import { ReactionBar } from '@/components/ui/ReactionBar';
 import { StreakFlame } from '@/components/ui/StreakFlame';
 import { useToast } from '@/components/ui/Toast';
+import { addDaysISO } from '@/domain/dates';
 import { formatWeight, fromKg } from '@/domain/units';
 import { vibrate } from '@/lib/haptics';
 import { saveTodayPlanSnapshot } from '@/lib/workout-store';
@@ -80,9 +81,44 @@ function formatPartnerLastEvent(
   }
 }
 
+const WEIGHT_DISMISS_KEY = 'fitapp:weight-prompt-dismissed-until';
+const weightDismissListeners = new Set<() => void>();
+
+function subscribeWeightDismiss(cb: () => void): () => void {
+  weightDismissListeners.add(cb);
+  return () => {
+    weightDismissListeners.delete(cb);
+  };
+}
+
+function readWeightDismissUntil(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.localStorage.getItem(WEIGHT_DISMISS_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function dismissWeightPromptUntil(untilIso: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(WEIGHT_DISMISS_KEY, untilIso);
+  } catch {
+    // Ignore storage errors (private mode / quota).
+  }
+  for (const listener of weightDismissListeners) listener();
+}
+
 export function TodayClient({ data }: { data: TodayData }) {
   const router = useRouter();
   const { showToast } = useToast();
+  const weightDismissedUntil = useSyncExternalStore(
+    subscribeWeightDismiss,
+    readWeightDismissUntil,
+    () => ''
+  );
+  const weightDismissed = weightDismissedUntil > data.today;
   const [energy, setEnergy] = useState(data.wellbeing?.energy ?? null);
   const [sleep, setSleep] = useState(data.wellbeing?.sleep ?? null);
   const [body, setBody] = useState(data.wellbeing?.body ?? null);
@@ -164,6 +200,15 @@ export function TodayClient({ data }: { data: TodayData }) {
     const res = await repeatLastSurvey(data.weekStart);
     if (res.ok) {
       router.push('/plan');
+    } else {
+      showToast({ message: res.error.message });
+    }
+  }
+
+  async function handleRepeatNextWeek() {
+    const res = await repeatLastSurvey(data.nextWeekStart);
+    if (res.ok) {
+      router.push(`/plan/${data.nextWeekStart}`);
     } else {
       showToast({ message: res.error.message });
     }
@@ -270,7 +315,12 @@ export function TodayClient({ data }: { data: TodayData }) {
       <header className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <Link href="/ajustes" prefetch={true} aria-label="Ajustes" className="shrink-0">
-            <PartnerAvatar emoji={data.profile.avatar_emoji} color={data.profile.accent_color} size="md" />
+            <PartnerAvatar
+              emoji={data.profile.avatar_emoji}
+              photoUrl={data.avatarUrl}
+              color={data.profile.accent_color}
+              size="md"
+            />
           </Link>
           <div className="min-w-0">
             <h1 className="text-xl font-extrabold font-heading truncate">
@@ -290,16 +340,69 @@ export function TodayClient({ data }: { data: TodayData }) {
         {data.motivationalMessage.text}
       </div>
 
-      {/* Recordatorio de pesaje rápido */}
-      {data.lastBodyWeightKg !== null && !quickWeightDone ? (
-        <section className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-3.5 flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-[var(--text-muted)]">Pesaje rápido</p>
-            <p className="text-sm font-bold tabular-nums">
-              Último: {formatWeight(data.lastBodyWeightKg, unit)}
+      {/* Wrapped semanal (sábado en la noche y domingo) */}
+      {data.showWeeklyWrapped ? (
+        <Link
+          href={`/progreso/wrapped?semana=${data.weekStart}`}
+          className="block rounded-[20px] bg-gradient-to-r from-[var(--accent)]/20 via-[var(--surface)] to-[var(--partner-accent)]/20 border border-[var(--accent)]/40 p-4 transition-transform active:scale-[0.99]"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-sm font-extrabold font-heading flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                <span>Tu resumen semanal ya está listo</span>
+              </p>
+              <p className="text-xs text-[var(--text-muted)]">
+                Mira tus logros y lo que hicieron en pareja esta semana →
+              </p>
+            </div>
+            <ArrowRight className="w-5 h-5 text-[var(--accent)] shrink-0" aria-hidden="true" />
+          </div>
+        </Link>
+      ) : null}
+
+      {/* Sugerencia de encuesta semanal (domingos) */}
+      {data.isSunday && !data.hasNextWeekSurvey ? (
+        <section className="rounded-[20px] bg-[var(--surface)] border border-[var(--accent)]/45 p-4 space-y-3">
+          <div className="space-y-0.5">
+            <h2 className="text-base font-extrabold font-heading">🗓️ Planea tu próxima semana</h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              Responde la encuesta rápida para armar tu plan del lunes.
             </p>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap gap-2">
+            <Link
+              href={`/encuesta?semana=${data.nextWeekStart}`}
+              className="min-h-[44px] px-4 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] inline-flex items-center gap-1.5 text-sm font-bold"
+            >
+              <span>Hacer encuesta</span>
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </Link>
+            <Chip onClick={() => void handleRepeatNextWeek()}>Repetir esta semana</Chip>
+          </div>
+        </section>
+      ) : null}
+
+      {/* Recordatorio de pesaje rápido (cada 7 días + descartable) */}
+      {data.showWeightPrompt && data.lastBodyWeightKg !== null && !quickWeightDone && !weightDismissed ? (
+        <section className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-3.5 space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-[var(--text-muted)]">Pesaje semanal</p>
+              <p className="text-sm font-bold tabular-nums">
+                Último: {formatWeight(data.lastBodyWeightKg, unit)}
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Omitir recordatorio de peso"
+              onClick={() => dismissWeightPromptUntil(addDaysISO(data.today, 7))}
+              className="min-w-[36px] min-h-[36px] rounded-full bg-[var(--surface-2)] text-[var(--text-muted)] inline-flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
             <Chip onClick={() => void handleQuickWeight()}>Igual que la última</Chip>
             <Link
               href="/registrar/peso"
@@ -658,6 +761,7 @@ export function TodayClient({ data }: { data: TodayData }) {
             <div className="flex items-center gap-2.5 min-w-0">
               <PartnerAvatar
                 emoji={data.partnerSummary.profile.avatarEmoji}
+                photoUrl={data.partnerSummary.profile.avatarUrl}
                 color={data.partnerSummary.profile.accentColor}
                 size="sm"
               />
@@ -668,7 +772,8 @@ export function TodayClient({ data }: { data: TodayData }) {
                     ? '· ✅ Hoy'
                     : data.partnerSummary.todayStatus === 'comodin'
                       ? '· 🛋️ día off'
-                      : data.partnerSummary.todayStatus === 'descanso'
+                      : data.partnerSummary.todayStatus === 'descanso' ||
+                          data.partnerSummary.todayStatus === 'descanso_visitado'
                         ? '· descanso'
                         : '· pendiente'}
                 </p>

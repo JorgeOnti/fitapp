@@ -621,6 +621,8 @@ const EXPANSION_ROWS: readonly ExpansionRow[] = [
     ['Liga o polea a la altura del pecho, de lado.', 'Empuja al frente sin dejar que el torso gire.', 'Sostén 2 s con los brazos extendidos.']],
   ['plancha-lateral', 69, 'Plancha lateral', 'core', 'core', [], 'casa', 'tiempo', { hombros: 'M' }, null, null, ['core'],
     ['Codo debajo del hombro.', 'Cuerpo en línea recta de cabeza a pies.', 'Cadera arriba sin dejarla caer.']],
+  ['aduccion-maquina', 70, 'Aducción de cadera en máquina', 'cadera', 'gluteos_femorales', ['cuadriceps'], 'gym', 'ext', { rodillas: 'M' }, 2.5, 5, ['gluteos', 'cuadriceps'],
+    ['Cierra los muslos controlando el movimiento.', 'Pausa breve al juntar y regresa lento sin golpear las placas.']],
 ];
 
 const EXPANSION: readonly Exercise[] = EXPANSION_ROWS.map(
@@ -700,7 +702,7 @@ export const CURATED_ORDER: Record<MovementPattern, Record<EquipmentLevel, reado
     casa: [4, 6, 5, 43],
   },
   cadera: {
-    gym: [8, 9, 7, 11, 12, 10, 36, 37, 47, 46, 38, 39, 45, 40],
+    gym: [8, 9, 7, 11, 12, 10, 36, 70, 37, 47, 46, 38, 39, 45, 40],
     mancuernas_ligas: [8, 9, 12, 10, 38, 39, 45, 40],
     casa: [10, 12, 39, 45, 40],
   },
@@ -757,7 +759,7 @@ export const CURATED_ORDER: Record<MovementPattern, Record<EquipmentLevel, reado
  */
 export const CURATED_BY_TARGET: Partial<Record<MuscleTarget, Record<EquipmentLevel, readonly number[]>>> = {
   gluteos: {
-    gym: [9, 36, 6, 37, 43, 47, 44, 7, 12, 8, 39, 38, 10, 40, 3, 1, 2, 42, 5],
+    gym: [9, 36, 70, 6, 37, 43, 47, 44, 7, 12, 8, 39, 38, 10, 40, 3, 1, 2, 42, 5],
     mancuernas_ligas: [9, 6, 38, 44, 43, 12, 8, 39, 10, 40, 2, 5],
     casa: [10, 6, 39, 43, 40, 12, 5, 4],
   },

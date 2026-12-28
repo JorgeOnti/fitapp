@@ -11,6 +11,7 @@ export const CARDIO_MET: Record<CardioType, Record<CardioIntensity, number>> = {
   trote: { suave: 7.0, moderada: 8.3, intensa: 10.5 },
   bici: { suave: 5.5, moderada: 7.0, intensa: 10.0 },
   eliptica: { suave: 4.5, moderada: 5.0, intensa: 7.0 },
+  escalera: { suave: 6.0, moderada: 8.8, intensa: 11.0 },
   remo: { suave: 4.8, moderada: 7.0, intensa: 8.5 },
   cuerda: { suave: 8.8, moderada: 11.8, intensa: 12.3 },
   hiit: { suave: 6.0, moderada: 8.0, intensa: 10.0 },

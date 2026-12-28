@@ -280,6 +280,33 @@ export type Database = {
         }
         Relationships: []
       }
+      daily_visits: {
+        Row: {
+          created_at: string
+          date: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          date: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          date?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "daily_visits_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       exercise_dislikes: {
         Row: {
           created_at: string
@@ -924,6 +951,7 @@ export type Database = {
           accent_color: Database["public"]["Enums"]["accent_color"]
           auto_cardio: boolean
           avatar_emoji: string
+          avatar_path: string | null
           couple_id: string
           created_at: string
           display_name: string
@@ -946,6 +974,7 @@ export type Database = {
           accent_color: Database["public"]["Enums"]["accent_color"]
           auto_cardio?: boolean
           avatar_emoji?: string
+          avatar_path?: string | null
           couple_id: string
           created_at?: string
           display_name: string
@@ -967,6 +996,7 @@ export type Database = {
           accent_color?: Database["public"]["Enums"]["accent_color"]
           auto_cardio?: boolean
           avatar_emoji?: string
+          avatar_path?: string | null
           couple_id?: string
           created_at?: string
           display_name?: string
@@ -1769,6 +1799,7 @@ export type Database = {
         | "trote"
         | "bici"
         | "eliptica"
+        | "escalera"
         | "remo"
         | "cuerda"
         | "hiit"
@@ -1981,6 +2012,7 @@ export const Constants = {
         "trote",
         "bici",
         "eliptica",
+        "escalera",
         "remo",
         "cuerda",
         "hiit",

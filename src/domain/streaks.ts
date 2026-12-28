@@ -1,6 +1,6 @@
 import { diffDaysISO, monthKey } from './dates';
 
-export type DayStatus = 'activo' | 'comodin' | 'descanso' | 'pendiente' | 'fallado';
+export type DayStatus = 'activo' | 'comodin' | 'descanso' | 'descanso_visitado' | 'pendiente' | 'fallado';
 
 export interface DayStreakInput {
   date: string;
@@ -10,6 +10,7 @@ export interface DayStreakInput {
   sportMinutesMax: number; // check-in deportivo individual >= 15 => activo
   totalCardioMinutes: number; // cardio total del día (bloques + suelto + deporte 'cardio') >= 15 => activo
   hasWildcard: boolean;
+  visited?: boolean; // usuario abrió la app ese día (para racha en días de descanso)
 }
 
 export function isDayActive(input: DayStreakInput): boolean {
@@ -22,18 +23,25 @@ export function isDayActive(input: DayStreakInput): boolean {
 
 export function dayStatus(input: DayStreakInput, today: string): DayStatus {
   if (isDayActive(input)) return 'activo';
-  if (!input.hasPlan || !input.plannedActive) return 'descanso';
+  if (!input.hasPlan || !input.plannedActive) {
+    return input.visited ? 'descanso_visitado' : 'descanso';
+  }
   if (input.hasWildcard) return 'comodin';
   if (input.date >= today) return 'pendiente';
   return 'fallado';
 }
 
 export function individualStreak(days: readonly { date: string; status: DayStatus }[], today: string): number {
-  const relevant = [...days].filter((d) => d.date <= today).sort((a, b) => b.date.localeCompare(a.date));
+  const sorted = [...days].filter((d) => d.date <= today).sort((a, b) => a.date.localeCompare(b.date));
   let streak = 0;
-  for (const day of relevant) {
-    if (day.status === 'fallado') break;
-    if (day.status === 'activo') streak += 1;
+  for (const day of sorted) {
+    if (day.status === 'fallado') {
+      streak = 0;
+    } else if (day.status === 'activo') {
+      streak += 1;
+    } else if (day.status === 'descanso_visitado' && streak > 0) {
+      streak += 1;
+    }
   }
   return streak;
 }
@@ -46,6 +54,9 @@ export function bestIndividualStreak(days: readonly { date: string; status: DayS
     if (day.status === 'fallado') {
       current = 0;
     } else if (day.status === 'activo') {
+      current += 1;
+      if (current > best) best = current;
+    } else if (day.status === 'descanso_visitado' && current > 0) {
       current += 1;
       if (current > best) best = current;
     }
@@ -62,15 +73,21 @@ export function sharedStreak(
   const mapB = new Map(daysB.map((d) => [d.date, d.status]));
   const allDates = Array.from(new Set([...mapA.keys(), ...mapB.keys()]))
     .filter((d) => d <= today)
-    .sort((a, b) => b.localeCompare(a));
+    .sort((a, b) => a.localeCompare(b));
 
   let streak = 0;
   for (const date of allDates) {
     const statusA = mapA.get(date) ?? 'descanso';
     const statusB = mapB.get(date) ?? 'descanso';
-    if (statusA === 'fallado' || statusB === 'fallado') break;
-    if (statusA === 'pendiente' || statusB === 'pendiente') continue;
-    if (statusA === 'activo' || statusB === 'activo') streak += 1;
+    if (statusA === 'fallado' || statusB === 'fallado') {
+      streak = 0;
+    } else if (statusA === 'pendiente' || statusB === 'pendiente') {
+      continue;
+    } else if (statusA === 'activo' || statusB === 'activo') {
+      streak += 1;
+    } else if (statusA === 'descanso_visitado' && statusB === 'descanso_visitado' && streak > 0) {
+      streak += 1;
+    }
   }
   return streak;
 }

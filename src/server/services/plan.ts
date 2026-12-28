@@ -67,11 +67,27 @@ const customSportSchema = z.object({
 
 const cardioBlockSchema = z.object({
   planDayId: z.string().uuid(),
-  cardioType: z.enum(['caminata', 'trote', 'bici', 'eliptica', 'remo', 'cuerda', 'hiit']),
+  cardioType: z.enum(['caminata', 'trote', 'bici', 'eliptica', 'escalera', 'remo', 'cuerda', 'hiit']),
   minutes: z.number().int().min(5).max(180),
   intensity: z.enum(['suave', 'moderada', 'intensa']),
   distanceKm: z.number().positive().max(500).nullable().optional(),
 });
+
+async function isPlanDayPast(
+  ctx: ServerContext,
+  planDayId: string,
+  userId: string,
+  timezone: string
+): Promise<boolean> {
+  const { data } = await ctx.supabase
+    .from('plan_days')
+    .select('date')
+    .eq('id', planDayId)
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (!data) return false;
+  return data.date < localDate(ctx.now(), timezone);
+}
 
 async function refreshEstimatedMinutes(ctx: ServerContext, planDayId: string, userId: string) {
   const { data: items } = await ctx.supabase
@@ -109,6 +125,9 @@ export async function swapExerciseService(
       .maybeSingle(),
   ]);
   if (!pe) return fail('NOT_FOUND', 'Ejercicio no encontrado.');
+  if (await isPlanDayPast(ctx, pe.plan_day_id, auth.data.userId, auth.data.couple.timezone)) {
+    return fail('VALIDATION', 'No puedes editar un día pasado.');
+  }
   if (!ex || (ex.owner_id !== null && ex.owner_id !== auth.data.userId)) {
     return fail('FORBIDDEN', 'Ejercicio no disponible.');
   }
@@ -149,6 +168,9 @@ export async function addPlanExerciseService(
     ctx.supabase.from('plan_exercises').select('position').eq('plan_day_id', input.planDayId),
   ]);
   if (!day || day.kind !== 'fuerza') return fail('NOT_FOUND', 'Sesión no encontrada.');
+  if (await isPlanDayPast(ctx, day.id, auth.data.userId, auth.data.couple.timezone)) {
+    return fail('VALIDATION', 'No puedes editar un día pasado.');
+  }
 
   const ex = exRow ? mapExerciseRow(exRow) : null;
   if (!ex || (ex.ownerId !== null && ex.ownerId !== auth.data.userId)) {
@@ -215,6 +237,9 @@ export async function removePlanExerciseService(
     .eq('user_id', auth.data.userId)
     .single();
   if (!pe) return fail('NOT_FOUND', 'Ejercicio no encontrado.');
+  if (await isPlanDayPast(ctx, pe.plan_day_id, auth.data.userId, auth.data.couple.timezone)) {
+    return fail('VALIDATION', 'No puedes editar un día pasado.');
+  }
 
   const { error } = await ctx.supabase
     .from('plan_exercises')
@@ -234,6 +259,9 @@ export async function reorderPlanExercisesService(
 ): Promise<ActionResult<{ reordered: true }>> {
   const auth = await requireUser(ctx);
   if (!auth.ok) return auth;
+  if (await isPlanDayPast(ctx, input.planDayId, auth.data.userId, auth.data.couple.timezone)) {
+    return fail('VALIDATION', 'No puedes editar un día pasado.');
+  }
 
   // Primer pase: mover a posiciones temporales en paralelo para evitar colisión en unique (plan_day_id, position).
   await Promise.all(
@@ -272,6 +300,17 @@ export async function updatePlanExerciseService(
 ): Promise<ActionResult<{ updated: true }>> {
   const auth = await requireUser(ctx);
   if (!auth.ok) return auth;
+
+  const { data: existingPe } = await ctx.supabase
+    .from('plan_exercises')
+    .select('plan_day_id')
+    .eq('id', input.id)
+    .eq('user_id', auth.data.userId)
+    .maybeSingle();
+  if (!existingPe) return fail('NOT_FOUND', 'Ejercicio no encontrado.');
+  if (await isPlanDayPast(ctx, existingPe.plan_day_id, auth.data.userId, auth.data.couple.timezone)) {
+    return fail('VALIDATION', 'No puedes editar un día pasado.');
+  }
 
   const patch: TablesUpdate<'plan_exercises'> = {};
   if (input.sets !== undefined) patch.sets = input.sets;
@@ -402,6 +441,9 @@ export async function addCardioBlockService(
   if (!auth.ok) return auth;
   const parsed = cardioBlockSchema.safeParse(input);
   if (!parsed.success) return fail('VALIDATION', 'Datos del bloque de cardio inválidos.');
+  if (await isPlanDayPast(ctx, parsed.data.planDayId, auth.data.userId, auth.data.couple.timezone)) {
+    return fail('VALIDATION', 'No puedes editar un día pasado.');
+  }
 
   const { data, error } = await ctx.supabase
     .from('plan_cardio_blocks')
@@ -435,6 +477,16 @@ export async function removeCardioBlockService(
 ): Promise<ActionResult<{ removed: true }>> {
   const auth = await requireUser(ctx);
   if (!auth.ok) return auth;
+  const { data: existing } = await ctx.supabase
+    .from('plan_cardio_blocks')
+    .select('plan_day_id')
+    .eq('id', id)
+    .eq('user_id', auth.data.userId)
+    .maybeSingle();
+  if (!existing) return fail('NOT_FOUND', 'Bloque de cardio no encontrado.');
+  if (await isPlanDayPast(ctx, existing.plan_day_id, auth.data.userId, auth.data.couple.timezone)) {
+    return fail('VALIDATION', 'No puedes editar un día pasado.');
+  }
   const { error } = await ctx.supabase
     .from('plan_cardio_blocks')
     .delete()

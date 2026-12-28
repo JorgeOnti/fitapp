@@ -76,7 +76,8 @@ insert into public.exercises (
   ('crunch', null, 66, 'Crunch abdominal', 'core', 'core', '{}'::public.muscle_group[], 'casa', 'corp', '{}'::jsonb, null, null, array['Espalda baja apoyada en el suelo.', 'Sube despegando solo los hombros.', 'Exhala al subir.']::text[]),
   ('elevacion-piernas', null, 67, 'Elevación de piernas', 'core', 'core', '{}'::public.muscle_group[], 'casa', 'corp', '{"espalda_baja":"M"}'::jsonb, null, null, array['Acostado o colgado, abdomen apretado.', 'Sube las piernas sin balanceo.', 'Baja lento sin arquear la espalda.']::text[]),
   ('pallof', null, 68, 'Press Pallof (antirrotación)', 'core', 'core', '{}'::public.muscle_group[], 'mancuernas_ligas', 'liga', '{}'::jsonb, null, null, array['Liga o polea a la altura del pecho, de lado.', 'Empuja al frente sin dejar que el torso gire.', 'Sostén 2 s con los brazos extendidos.']::text[]),
-  ('plancha-lateral', null, 69, 'Plancha lateral', 'core', 'core', '{}'::public.muscle_group[], 'casa', 'tiempo', '{"hombros":"M"}'::jsonb, null, null, array['Codo debajo del hombro.', 'Cuerpo en línea recta de cabeza a pies.', 'Cadera arriba sin dejarla caer.']::text[])
+  ('plancha-lateral', null, 69, 'Plancha lateral', 'core', 'core', '{}'::public.muscle_group[], 'casa', 'tiempo', '{"hombros":"M"}'::jsonb, null, null, array['Codo debajo del hombro.', 'Cuerpo en línea recta de cabeza a pies.', 'Cadera arriba sin dejarla caer.']::text[]),
+  ('aduccion-maquina', null, 70, 'Aducción de cadera en máquina', 'cadera', 'gluteos_femorales', array['cuadriceps']::public.muscle_group[], 'gym', 'ext', '{"rodillas":"M"}'::jsonb, 2.5, 5, array['Cierra los muslos controlando el movimiento.', 'Pausa breve al juntar y regresa lento sin golpear las placas.']::text[])
 on conflict (id) do update set
   library_number = excluded.library_number,
   name = excluded.name,

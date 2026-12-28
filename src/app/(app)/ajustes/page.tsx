@@ -21,13 +21,14 @@ export default async function SettingsPage() {
   const ctx = await getDefaultServerContext();
   const authRes = await requireUser(ctx);
   if (!authRes.ok) redirect('/login');
-  const { profile, couple } = authRes.data;
+  const { profile, avatarUrl, couple } = authRes.data;
 
   return (
     <main className="space-y-4">
       <header className="flex items-center gap-3">
         <PartnerAvatar
           emoji={profile.avatar_emoji}
+          photoUrl={avatarUrl}
           color={profile.accent_color}
           size="lg"
         />

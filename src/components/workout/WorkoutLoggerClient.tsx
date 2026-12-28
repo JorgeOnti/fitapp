@@ -172,6 +172,11 @@ const WorkoutExerciseCard = memo(function WorkoutExerciseCard({
   const hasWarmups = ex.sets.some((s) => s.isWarmup);
   const workSets = ex.sets.filter((s) => !s.isWarmup);
   const exAllDone = workSets.length > 0 && workSets.every((s) => s.completed);
+  const nextPendingTimeSet =
+    ex.loadType === 'tiempo' ? (ex.sets.find((s) => !s.completed) ?? null) : null;
+  const nextPendingTimeTargetSec = nextPendingTimeSet
+    ? (nextPendingTimeSet.seconds ?? nextPendingTimeSet.ghostSeconds ?? ex.repsMin)
+    : 0;
   const holdSet = activeHold ? ex.sets.find((s) => s.id === activeHold.setId) ?? null : null;
   const holdRemainingMs = activeHold
     ? activeHold.phase === 'paused'
@@ -458,6 +463,16 @@ const WorkoutExerciseCard = memo(function WorkoutExerciseCard({
       </div>
 
       <div className="flex flex-wrap gap-2">
+        {nextPendingTimeSet && !activeHold ? (
+          <Chip
+            selected
+            showCheck={false}
+            onClick={() => handlersRef.current.startHoldTimer(ex, nextPendingTimeSet)}
+          >
+            <Timer className="w-4 h-4 inline mr-1" aria-hidden="true" />
+            Cronómetro ({nextPendingTimeTargetSec} s)
+          </Chip>
+        ) : null}
         <Chip onClick={() => handlersRef.current.addSet(ex)} showCheck={false}>
           <Copy className="w-4 h-4 inline mr-1" aria-hidden="true" />
           Duplicar serie

@@ -9,6 +9,7 @@ export const CARDIO_OPTIONS = [
   ['trote', '🏃 Trote'],
   ['bici', '🚴 Bici'],
   ['eliptica', '⚡ Elíptica'],
+  ['escalera', '🪜 Escalera'],
   ['remo', '🚣 Remo'],
   ['cuerda', '🪢 Cuerda'],
   ['hiit', '🔥 HIIT'],

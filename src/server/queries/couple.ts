@@ -11,6 +11,7 @@ export interface FeedEventView extends Tables<'feed_events'> {
     id: string;
     displayName: string;
     avatarEmoji: string;
+    avatarUrl: string | null;
     accentColor: Tables<'profiles'>['accent_color'];
   };
   photoUrl: string | null;
@@ -97,6 +98,7 @@ export async function getFeed(
     id: auth.profile.id,
     displayName: auth.profile.display_name,
     avatarEmoji: auth.profile.avatar_emoji,
+    avatarUrl: auth.avatarUrl,
     accentColor: auth.profile.accent_color,
   });
   if (auth.partner) {
@@ -104,6 +106,7 @@ export async function getFeed(
       id: auth.partner.id,
       displayName: auth.partner.display_name,
       avatarEmoji: auth.partner.avatar_emoji,
+      avatarUrl: auth.partnerAvatarUrl,
       accentColor: auth.partner.accent_color,
     });
   }
@@ -116,6 +119,7 @@ export async function getFeed(
         id: e.actor_id,
         displayName: 'Pareja',
         avatarEmoji: '🙂',
+        avatarUrl: null,
         accentColor: 'coral',
       },
       photoUrl: path ? (signedByPath.get(path) ?? null) : null,
