@@ -186,12 +186,11 @@ async function loadTodaySnapshot(ctx: ServerContext, auth: AuthenticatedContext,
       .lte('date', d.weekEnd),
     ctx.supabase
       .from('workout_sessions')
-      .select('*')
+      .select('*, sets(id, is_warmup)')
       .eq('user_id', auth.userId)
       .eq('date', d.today)
       .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle(),
+      .limit(5),
     ctx.supabase
       .from('sport_logs')
       .select('*')
@@ -428,9 +427,24 @@ export async function getToday(ctxOverride?: ServerContext): Promise<TodayData |
   const todayWildcard = monthWildcards.find((w) => w.date === today) ?? null;
   const wildcardsRemaining = Math.max(0, auth.couple.wildcards_per_month - monthWildcards.length);
 
+  const todaySessionRow =
+    (todaySessRes.data ?? []).find(
+      (s) =>
+        s.status === 'in_progress' ||
+        (s.sets ?? []).some((st) => !st.is_warmup) ||
+        Number(s.volume_kg ?? 0) > 0
+    ) ?? null;
+  const todaySession: Tables<'workout_sessions'> | null = todaySessionRow
+    ? (() => {
+        const { sets: _sets, ...cols } = todaySessionRow;
+        void _sets;
+        return cols;
+      })()
+    : null;
+
   const burnedFromSession =
-    todaySessRes.data?.status === 'completed' || todaySessRes.data?.status === 'auto_closed'
-      ? Number(todaySessRes.data.kcal ?? 0)
+    todaySession?.status === 'completed' || todaySession?.status === 'auto_closed'
+      ? Number(todaySession.kcal ?? 0)
       : 0;
   const burnedFromSports = (todaySportRes.data ?? []).reduce((s, r) => s + Number(r.kcal ?? 0), 0);
   const burnedFromCardio = (todayCardioRes.data ?? []).reduce((s, r) => s + Number(r.kcal ?? 0), 0);
@@ -570,7 +584,7 @@ export async function getToday(ctxOverride?: ServerContext): Promise<TodayData |
     couple: auth.couple,
     privacy: auth.privacy,
     todayPlan,
-    todaySession: todaySessRes.data ?? null,
+    todaySession,
     todaySports: todaySportRes.data ?? [],
     todayCardio: todayCardioRes.data ?? [],
     todayWildcard,

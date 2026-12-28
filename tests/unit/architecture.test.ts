@@ -59,6 +59,7 @@ describe('ST-* static & architecture guards', () => {
     const allowedImporters = new Set([
       path.normalize('src/server/push.ts'),
       path.normalize('src/app/api/cron/survey-reminder/route.ts'),
+      path.normalize('src/app/api/cron/streak-reminder/route.ts'),
     ]);
 
     for (const file of listTsFiles(path.join(ROOT, 'src'))) {

@@ -109,6 +109,22 @@ export async function clearOutboxOps(): Promise<void> {
   await notify();
 }
 
+export async function discardSessionOutboxOps(sessionId: string): Promise<void> {
+  if (!outboxStore) return;
+  const all = await listOutboxOps();
+  const keysToDelete = all
+    .filter(
+      (entry) =>
+        (entry.op.op === 'upsert_session' && entry.op.id === sessionId) ||
+        ('sessionId' in entry.op && entry.op.sessionId === sessionId)
+    )
+    .map((entry) => entry.key);
+  if (keysToDelete.length > 0) {
+    await delMany(keysToDelete, outboxStore);
+    await notify();
+  }
+}
+
 export function scheduleFlush(delayMs = 1000): void {
   if (typeof window === 'undefined') return;
   if (flushTimer) clearTimeout(flushTimer);

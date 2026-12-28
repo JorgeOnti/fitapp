@@ -1867,6 +1867,7 @@ export type Database = {
         | "nudge"
         | "goal_achieved"
         | "survey_reminder"
+        | "streak_reminder"
       reaction_target: "session" | "sport" | "cardio" | "pr" | "goal"
       session_effort: "suave" | "normal" | "intensa"
       session_status: "in_progress" | "completed" | "auto_closed"
@@ -2086,6 +2087,7 @@ export const Constants = {
         "nudge",
         "goal_achieved",
         "survey_reminder",
+        "streak_reminder",
       ],
       reaction_target: ["session", "sport", "cardio", "pr", "goal"],
       session_effort: ["suave", "normal", "intensa"],

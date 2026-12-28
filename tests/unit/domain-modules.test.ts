@@ -386,6 +386,22 @@ describe('UT-STK-* / UT-BAL / UT-MOT / UT-HM / UT-GOAL', () => {
         '2026-12-23'
       )
     ).toBe(0);
+    // (descanso_visitado, comodin) extiende racha activa; (comodin, descanso) no visitado queda neutro.
+    expect(
+      sharedStreak(
+        [
+          { date: '2026-12-21', status: 'activo' },
+          { date: '2026-12-22', status: 'descanso_visitado' },
+          { date: '2026-12-23', status: 'descanso' },
+        ],
+        [
+          { date: '2026-12-21', status: 'activo' },
+          { date: '2026-12-22', status: 'comodin' },
+          { date: '2026-12-23', status: 'comodin' },
+        ],
+        '2026-12-23'
+      )
+    ).toBe(2);
   });
 
   it('UT-STK-04: wildcard month reset and window rules', () => {

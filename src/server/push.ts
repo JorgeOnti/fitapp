@@ -56,7 +56,7 @@ export interface PushDeps {
 export interface SendPushResult {
   sent: number;
   deleted: number;
-  skipped?: 'no_admin' | 'no_recipient' | 'disabled_pref' | 'quiet_hours' | 'dedup_reaction' | 'dedup_survey' | 'no_subs';
+  skipped?: 'no_admin' | 'no_recipient' | 'disabled_pref' | 'quiet_hours' | 'dedup_reaction' | 'dedup_survey' | 'dedup_streak' | 'no_subs';
 }
 
 function createSupabasePushStore(): PushStore | null {
@@ -152,6 +152,8 @@ function prefEnabled(recipient: PushRecipientRecord, type: PushType): boolean {
       return recipient.notifyGoals;
     case 'survey_reminder':
       return recipient.notifySurvey;
+    case 'streak_reminder':
+      return true;
   }
 }
 
@@ -245,6 +247,14 @@ export async function sendToUser(
     }
   }
 
+  if (type === 'streak_reminder' && refId) {
+    const fiftyMinAgo = new Date(now.getTime() - 50 * 60_000).toISOString();
+    const alreadySent = await store.hasRecentPush(userId, 'streak_reminder', refId, fiftyMinAgo);
+    if (alreadySent) {
+      return { sent: 0, deleted: 0, skipped: 'dedup_streak' };
+    }
+  }
+
   const subs = await store.getSubscriptions(userId);
   if (subs.length === 0) return { sent: 0, deleted: 0, skipped: 'no_subs' };
 
@@ -253,7 +263,8 @@ export async function sendToUser(
     icon: payload.icon ?? '/icons/icon-192.png',
     badge: payload.badge ?? '/icons/icon-192.png',
   });
-  const urgency: 'normal' | 'high' = type === 'nudge' ? 'high' : 'normal';
+  const urgency: 'normal' | 'high' =
+    type === 'nudge' || type === 'streak_reminder' ? 'high' : 'normal';
   const sender =
     deps?.send ??
     (async (sub, data, opts) => {

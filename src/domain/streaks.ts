@@ -85,7 +85,12 @@ export function sharedStreak(
       continue;
     } else if (statusA === 'activo' || statusB === 'activo') {
       streak += 1;
-    } else if (statusA === 'descanso_visitado' && statusB === 'descanso_visitado' && streak > 0) {
+    } else if (
+      streak > 0 &&
+      ((statusA === 'descanso_visitado' && statusB === 'descanso_visitado') ||
+        (statusA === 'descanso_visitado' && statusB === 'comodin') ||
+        (statusA === 'comodin' && statusB === 'descanso_visitado'))
+    ) {
       streak += 1;
     }
   }

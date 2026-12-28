@@ -4,6 +4,7 @@ import { AppShell } from '@/components/AppShell';
 import { localDate } from '@/domain/dates';
 import { requireUser } from '@/server/auth';
 import { getDefaultServerContext } from '@/server/context';
+import { recordDailyVisit } from '@/server/services/goals';
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const ctx = await getDefaultServerContext();
@@ -15,15 +16,19 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const today = localDate(ctx.now(), auth.couple.timezone);
 
   // Entreno en curso (para el banner "volver al entreno"). Ignora sesiones viejas olvidadas.
-  const { data: active } = await ctx.supabase
-    .from('workout_sessions')
-    .select('id, title, started_at')
-    .eq('user_id', auth.userId)
-    .eq('status', 'in_progress')
-    .gte('started_at', new Date(ctx.now().getTime() - 12 * 60 * 60 * 1000).toISOString())
-    .order('started_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  // También registra la visita diaria al abrir cualquier pantalla de la app.
+  const [{ data: active }] = await Promise.all([
+    ctx.supabase
+      .from('workout_sessions')
+      .select('id, title, started_at')
+      .eq('user_id', auth.userId)
+      .eq('status', 'in_progress')
+      .gte('started_at', new Date(ctx.now().getTime() - 12 * 60 * 60 * 1000).toISOString())
+      .order('started_at', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    recordDailyVisit(ctx, auth.userId, today),
+  ]);
 
   return (
     <div

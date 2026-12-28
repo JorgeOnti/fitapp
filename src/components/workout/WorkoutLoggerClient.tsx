@@ -42,7 +42,7 @@ import {
   wakeLockSupported,
   writeKeepAwakePref,
 } from '@/lib/live-workout';
-import { enqueueOutboxOp, flushOutbox, subscribeOutbox } from '@/lib/outbox';
+import { discardSessionOutboxOps, enqueueOutboxOp, flushOutbox, subscribeOutbox } from '@/lib/outbox';
 import {
   adjustRestTimer,
   createRestTimer,
@@ -54,6 +54,7 @@ import {
 } from '@/lib/rest-timer';
 import {
   getLocalSession,
+  removeLocalSession,
   saveLocalSession,
   type LocalCardioEntry,
   type LocalExerciseState,
@@ -61,7 +62,7 @@ import {
   type LocalSetState,
 } from '@/lib/workout-store';
 import { setExercisePreference } from '@/server/actions/preferences';
-import { finishSession, getExerciseGhosts } from '@/server/actions/workout';
+import { cancelSession, finishSession, getExerciseGhosts } from '@/server/actions/workout';
 import type { SessionForLoggingView } from '@/server/queries/workout';
 import type { Tables } from '@/types/database';
 import {
@@ -528,6 +529,8 @@ export function WorkoutLoggerClient({
   const [holdNowMs, setHoldNowMs] = useState(() => Date.now());
   const [justCompletedSetId, setJustCompletedSetId] = useState<string | null>(null);
   const [justFinishedExId, setJustFinishedExId] = useState<string | null>(null);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const setFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const exFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -1191,8 +1194,18 @@ export function WorkoutLoggerClient({
     update((prev) => ({ ...prev, warmup: { status, endsAtMs: null } }));
   }
 
-  // ---------- Terminar ----------
+  // ---------- Terminar / Cancelar ----------
+  const completedSetsCount = session.exercises.reduce(
+    (sum, ex) => sum + ex.sets.filter((s) => s.completed).length,
+    0
+  );
+  const hasAnyWork = completedSetsCount > 0 || (session.cardio?.length ?? 0) > 0;
+
   async function handleFinishClick() {
+    if (!hasAnyWork) {
+      setCancelOpen(true);
+      return;
+    }
     setTimer(null);
     cancelRestPush(true);
     void clearLiveNotification();
@@ -1204,6 +1217,27 @@ export function WorkoutLoggerClient({
     }
     await flushOutbox();
     router.push(`/entreno/${session.sessionId}/resumen`);
+  }
+
+  async function handleConfirmCancel() {
+    setCancelling(true);
+    setTimer(null);
+    setHoldTimer(null);
+    cancelRestPush(true);
+    publishLiveWorkout(null);
+    void clearLiveNotification();
+    await discardSessionOutboxOps(session.sessionId);
+    await removeLocalSession(session.sessionId);
+    const res = await cancelSession(session.sessionId);
+    setCancelling(false);
+    if (!res.ok) {
+      showToast({ message: res.error.message });
+      return;
+    }
+    setCancelOpen(false);
+    showToast({ message: 'Rutina cancelada' });
+    router.push('/');
+    router.refresh();
   }
 
   // ---------- Derivados para la UI ----------
@@ -1315,6 +1349,14 @@ export function WorkoutLoggerClient({
               <Sun className="w-5 h-5" aria-hidden="true" />
             </button>
           ) : null}
+          <button
+            type="button"
+            aria-label="Cancelar rutina"
+            onClick={() => setCancelOpen(true)}
+            className="min-w-[44px] min-h-[44px] rounded-full bg-[var(--surface-2)] text-[var(--danger)] inline-flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-5 h-5" aria-hidden="true" />
+          </button>
           <Chip selected onClick={() => void handleFinishClick()}>
             Terminar
           </Chip>
@@ -1474,6 +1516,14 @@ export function WorkoutLoggerClient({
           <span>Cardio</span>
         </BigButton>
       </div>
+
+      <button
+        type="button"
+        onClick={() => setCancelOpen(true)}
+        className="w-full min-h-[44px] rounded-2xl text-sm font-semibold text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-colors cursor-pointer"
+      >
+        Cancelar rutina
+      </button>
 
       {/* Barra fija inferior de progreso / descanso */}
       {session.exercises.length > 0 ? (
@@ -1712,6 +1762,37 @@ export function WorkoutLoggerClient({
           </ChipGroup>
           <BigButton onClick={() => addCardio({ cardioType, minutes: cardioMin, intensity: cardioIntensity })}>
             Agregar al entreno
+          </BigButton>
+        </div>
+      </BottomSheet>
+
+      {/* Cancelar rutina */}
+      <BottomSheet
+        open={cancelOpen}
+        onClose={() => {
+          if (!cancelling) setCancelOpen(false);
+        }}
+        title="¿Cancelar rutina?"
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-[var(--text-muted)]">
+            {hasAnyWork
+              ? `Tienes ${completedSetsCount} ${completedSetsCount === 1 ? 'serie marcada' : 'series marcadas'}. Si cancelas, se eliminará esta sesión y no contará para hoy ni para tu racha.`
+              : 'Aún no registraste series ni cardio. Si cancelas, se descartará sin contar como entrenamiento ni afectar tu racha.'}
+          </p>
+          <BigButton
+            variant="danger"
+            disabled={cancelling}
+            onClick={() => void handleConfirmCancel()}
+          >
+            {cancelling ? 'Cancelando…' : 'Sí, cancelar rutina'}
+          </BigButton>
+          <BigButton
+            variant="secondary"
+            disabled={cancelling}
+            onClick={() => setCancelOpen(false)}
+          >
+            Seguir entrenando
           </BigButton>
         </div>
       </BottomSheet>

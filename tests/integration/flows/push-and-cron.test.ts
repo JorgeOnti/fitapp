@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { runStreakReminderJob } from '@/app/api/cron/streak-reminder/route';
 import { runSurveyReminderJob } from '@/app/api/cron/survey-reminder/route';
 import { sendToUser, type PushDeps, type PushRecipientRecord, type PushSubscriptionRecord } from '@/server/push';
 
@@ -175,5 +176,76 @@ describe('IT-PUSH-01: Web Push rules & weekly cron', () => {
     expect(run1.body.sent).toBe(1);
     expect(run2.status).toBe(200);
     expect(run2.body.sent).toBe(0);
+  });
+
+  it('POST /api/cron/streak-reminder exige Bearer CRON_SECRET, deduplica por hora y vuelve a avisar la siguiente hora', async () => {
+    const unauth = await runStreakReminderJob(
+      new Request('https://fitapp.local/api/cron/streak-reminder', { method: 'POST' }),
+      { cronSecret: 'secret-123' }
+    );
+    expect(unauth.status).toBe(401);
+
+    const state = baseState();
+    const makeReq = () =>
+      new Request('https://fitapp.local/api/cron/streak-reminder', {
+        method: 'POST',
+        headers: { authorization: 'Bearer secret-123' },
+      });
+
+    // 19:00 CST = 01:00Z del día siguiente
+    const run19a = await runStreakReminderJob(makeReq(), {
+      cronSecret: 'secret-123',
+      now: () => new Date('2026-12-28T01:00:00Z'),
+      listCandidates: async () => [
+        {
+          userId: state.recipient.id,
+          date: '2026-12-27',
+          hourLocal: 19,
+          reason: 'rest_visit',
+          myStreak: 6,
+          coupleStreak: 6,
+        },
+      ],
+      pushDeps: makeDeps(state, '2026-12-28T01:00:00Z'),
+    });
+    const run19b = await runStreakReminderJob(makeReq(), {
+      cronSecret: 'secret-123',
+      now: () => new Date('2026-12-28T01:15:00Z'),
+      listCandidates: async () => [
+        {
+          userId: state.recipient.id,
+          date: '2026-12-27',
+          hourLocal: 19,
+          reason: 'rest_visit',
+          myStreak: 6,
+          coupleStreak: 6,
+        },
+      ],
+      pushDeps: makeDeps(state, '2026-12-28T01:15:00Z'),
+    });
+    // 20:00 CST = 02:00Z
+    const run20 = await runStreakReminderJob(makeReq(), {
+      cronSecret: 'secret-123',
+      now: () => new Date('2026-12-28T02:00:00Z'),
+      listCandidates: async () => [
+        {
+          userId: state.recipient.id,
+          date: '2026-12-27',
+          hourLocal: 20,
+          reason: 'workout',
+          myStreak: 6,
+          coupleStreak: 6,
+        },
+      ],
+      pushDeps: makeDeps(state, '2026-12-28T02:00:00Z'),
+    });
+
+    expect(run19a.status).toBe(200);
+    expect(run19a.body.sent).toBe(1);
+    expect(run19b.status).toBe(200);
+    expect(run19b.body.sent).toBe(0);
+    expect(run20.status).toBe(200);
+    expect(run20.body.sent).toBe(1);
+    expect(state.sentCalls).toHaveLength(2);
   });
 });

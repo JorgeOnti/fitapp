@@ -3,6 +3,7 @@
 import { getDefaultServerContext } from '../context';
 import {
   attachPhotoService,
+  cancelSessionService,
   deletePhotoService,
   finishSessionService,
   startSessionService,
@@ -17,6 +18,9 @@ export async function startSession(input: Parameters<typeof startSessionService>
 }
 export async function finishSession(input: Parameters<typeof finishSessionService>[1]) {
   return finishSessionService(await getDefaultServerContext(), input);
+}
+export async function cancelSession(sessionId: string) {
+  return cancelSessionService(await getDefaultServerContext(), sessionId);
 }
 export async function attachPhoto(input: Parameters<typeof attachPhotoService>[1]) {
   return attachPhotoService(await getDefaultServerContext(), input);

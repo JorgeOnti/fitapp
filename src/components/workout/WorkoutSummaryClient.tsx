@@ -14,10 +14,10 @@ import { formatWeight } from '@/domain/units';
 import { vibrate } from '@/lib/haptics';
 import { compressWorkoutImage } from '@/lib/image';
 import { cancelRestPush, clearLiveNotification, getLiveWorkout, publishLiveWorkout } from '@/lib/live-workout';
-import { flushOutbox } from '@/lib/outbox';
+import { discardSessionOutboxOps, flushOutbox } from '@/lib/outbox';
 import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
 import { removeLocalSession } from '@/lib/workout-store';
-import { attachPhoto, finishSession } from '@/server/actions/workout';
+import { attachPhoto, cancelSession, finishSession } from '@/server/actions/workout';
 import type { SessionForSummaryView } from '@/server/queries/workout';
 
 export function WorkoutSummaryClient({
@@ -45,6 +45,8 @@ export function WorkoutSummaryClient({
   const [hasPhoto, setHasPhoto] = useState(Boolean(view.session.photo_path));
   const [saving, setSaving] = useState(false);
   const [justFinished, setJustFinished] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
   const [doneData, setDoneData] = useState<{
     activeMinutes: number;
     volumeKg: number;
@@ -129,6 +131,22 @@ export function WorkoutSummaryClient({
       myStreak: res.data.myStreak ?? initialStreaks.myCurrent,
       sharedStreak: res.data.sharedStreak ?? initialStreaks.sharedCurrent,
     });
+    router.refresh();
+  }
+
+  async function handleDiscard() {
+    setDiscarding(true);
+    endLiveWorkout();
+    await discardSessionOutboxOps(view.session.id);
+    await removeLocalSession(view.session.id);
+    const res = await cancelSession(view.session.id);
+    setDiscarding(false);
+    if (!res.ok) {
+      showToast({ message: res.error.message });
+      return;
+    }
+    showToast({ message: 'Rutina cancelada' });
+    router.push('/');
     router.refresh();
   }
 
@@ -263,9 +281,38 @@ export function WorkoutSummaryClient({
           <span>Volver a Hoy</span>
         </BigButton>
       ) : (
-        <BigButton disabled={saving} onClick={() => void handleFinish()}>
-          {saving ? 'Guardando…' : 'Listo'}
-        </BigButton>
+        <div className="space-y-2.5">
+          <BigButton disabled={saving || discarding} onClick={() => void handleFinish()}>
+            {saving ? 'Guardando…' : 'Listo'}
+          </BigButton>
+          {confirmDiscard ? (
+            <div className="grid grid-cols-2 gap-2">
+              <BigButton
+                variant="secondary"
+                disabled={discarding}
+                onClick={() => setConfirmDiscard(false)}
+              >
+                Volver
+              </BigButton>
+              <BigButton
+                variant="danger"
+                disabled={discarding}
+                onClick={() => void handleDiscard()}
+              >
+                {discarding ? 'Descartando…' : 'Sí, descartar'}
+              </BigButton>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={saving || discarding}
+              onClick={() => setConfirmDiscard(true)}
+              className="w-full min-h-[44px] rounded-2xl text-sm font-semibold text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-colors cursor-pointer"
+            >
+              Descartar rutina
+            </button>
+          )}
+        </div>
       )}
     </main>
   );

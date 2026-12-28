@@ -410,7 +410,7 @@ export async function finalizeOrRecomputeSession(
           .eq('user_id', auth.userId)
           .eq('date', session.date)
       : Promise.resolve(),
-    options.emitFeedAndPush
+    options.emitFeedAndPush && (summary.workSetsCount >= 1 || cardioMin > 0)
       ? insertFeedEvent(ctx, auth.couple.id, auth.userId, 'session_completed', sessionId, {
           title: session.title,
           active_minutes: activeMinutes,
@@ -427,7 +427,7 @@ export async function finalizeOrRecomputeSession(
   let myStreak: number | undefined;
   let sharedStreak: number | undefined;
   if (options.emitFeedAndPush) {
-    if (auth.partner && options.status === 'completed') {
+    if (auth.partner && options.status === 'completed' && (summary.workSetsCount >= 1 || cardioMin > 0)) {
       const partnerId = auth.partner.id;
       const myName = auth.profile.display_name;
       const prTxt = summary.prs.length > 0 ? ` · ${summary.prs.length} PR` : '';
@@ -481,6 +481,59 @@ export async function finishSessionService(
     note: parsed.data.note,
     emitFeedAndPush: true,
   });
+}
+
+export async function cancelSessionService(
+  ctx: ServerContext,
+  sessionId: string
+): Promise<ActionResult<{ cancelled: true }>> {
+  const auth = await requireUser(ctx);
+  if (!auth.ok) return auth;
+  const parsed = z.string().uuid().safeParse(sessionId);
+  if (!parsed.success) return fail('VALIDATION', 'Identificador de sesión inválido.');
+
+  const { data: session } = await ctx.supabase
+    .from('workout_sessions')
+    .select('id, status, photo_path')
+    .eq('id', parsed.data)
+    .eq('user_id', auth.data.userId)
+    .maybeSingle();
+
+  if (!session) return ok({ cancelled: true });
+  if (session.status !== 'in_progress') {
+    return fail('CONFLICT', 'Esta sesión ya fue guardada.');
+  }
+
+  if (session.photo_path) {
+    await ctx.supabase.storage.from('photos').remove([session.photo_path]).catch(() => {});
+  }
+
+  await Promise.all([
+    ctx.supabase
+      .from('cardio_logs')
+      .delete()
+      .eq('session_id', session.id)
+      .eq('user_id', auth.data.userId),
+    ctx.supabase
+      .from('feed_events')
+      .delete()
+      .eq('ref_id', session.id)
+      .eq('actor_id', auth.data.userId),
+  ]);
+
+  const { error } = await ctx.supabase
+    .from('workout_sessions')
+    .delete()
+    .eq('id', session.id)
+    .eq('user_id', auth.data.userId);
+  if (error) return fail('INTERNAL', 'No pudimos cancelar la rutina.');
+
+  ctx.revalidate('/(app)');
+  ctx.revalidate('/');
+  ctx.revalidate('/plan');
+  ctx.revalidate('/progreso');
+  ctx.revalidate('/pareja');
+  return ok({ cancelled: true });
 }
 
 export async function recomputeCompletedSession(

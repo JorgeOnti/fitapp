@@ -7,6 +7,12 @@
       "timezone": "America/Mexico_City",
       "path": "/api/cron/survey-reminder",
       "requestMethod": "POST"
+    },
+    "streak-reminder": {
+      "schedule": "0 19-23 * * *",
+      "timezone": "America/Mexico_City",
+      "path": "/api/cron/streak-reminder",
+      "requestMethod": "POST"
     }
   }
 }
