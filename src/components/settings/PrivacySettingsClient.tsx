@@ -1,7 +1,6 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useOptimistic, useTransition } from 'react';
 import { Chip } from '@/components/ui/Chip';
 import { useToast } from '@/components/ui/Toast';
 import { updatePrivacy } from '@/server/actions/profile';
@@ -16,27 +15,27 @@ export function PrivacySettingsClient({
     shareWellbeing: boolean;
   };
 }) {
-  const router = useRouter();
   const { showToast } = useToast();
-  const [state, setState] = useState(initial);
+  const [pending, startTransition] = useTransition();
+  const [state, setState] = useOptimistic(initial);
 
-  async function toggle(key: keyof typeof state) {
+  function toggle(key: keyof typeof state) {
     const next = { ...state, [key]: !state[key] };
-    setState(next);
-    const res = await updatePrivacy(next);
-    if (res.ok) {
-      showToast({ message: 'Privacidad actualizada' });
-      router.refresh();
-    } else {
-      setState(state);
-      showToast({ message: res.error.message });
-    }
+    startTransition(async () => {
+      setState(next);
+      try {
+        const res = await updatePrivacy(next);
+        showToast({ message: res.ok ? 'Privacidad actualizada' : res.error.message });
+      } catch {
+        showToast({ message: 'No pudimos actualizar la privacidad. Intenta de nuevo.' });
+      }
+    });
   }
 
   const rows: { key: keyof typeof state; title: string; desc: string }[] = [
-    { key: 'shareBody', title: 'Peso corporal y medidas', desc: 'Si está oculto, tu pareja solo ve 🔒 Privado.' },
-    { key: 'shareFood', title: 'Alimentación y meta kcal', desc: 'Protege presets de comida y meta calórica.' },
-    { key: 'shareHealthNotes', title: 'Notas de salud y molestias', desc: 'Las molestias siguen ajustando tu plan en privado.' },
+    { key: 'shareBody', title: 'Peso corporal y medidas', desc: 'Pesajes y medidas de cintura, cadera, brazo y muslo.' },
+    { key: 'shareFood', title: 'Alimentación y meta kcal', desc: 'Registro de comida y meta calórica.' },
+    { key: 'shareHealthNotes', title: 'Notas de salud y molestias', desc: 'Nota del día y molestias de la encuesta semanal.' },
     { key: 'shareWellbeing', title: 'Bienestar diario', desc: 'Energía, sueño, estado del cuerpo y agua.' },
   ];
 
@@ -56,7 +55,7 @@ export function PrivacySettingsClient({
               <p className="font-bold text-sm">{r.title}</p>
               <p className="text-xs text-[var(--text-muted)]">{r.desc}</p>
             </div>
-            <Chip selected={state[r.key]} onClick={() => void toggle(r.key)}>
+            <Chip selected={state[r.key]} disabled={pending} onClick={() => toggle(r.key)}>
               {state[r.key] ? 'Compartido' : 'Privado'}
             </Chip>
           </section>

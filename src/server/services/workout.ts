@@ -15,6 +15,7 @@ import { requireUser, type AuthenticatedContext } from '../auth';
 import type { ServerContext } from '../context';
 import { sendToUser } from '../push';
 import { fail, ok, type ActionResult } from '../types';
+import { removeWildcardForDate } from './checkin-body-wildcard';
 import { evaluateGoalsAndAchievements } from './goals';
 import {
   insertFeedEvent,
@@ -404,11 +405,7 @@ export async function finalizeOrRecomputeSession(
       }
     })(),
     summary.workSetsCount >= 1
-      ? ctx.supabase
-          .from('wildcards')
-          .delete()
-          .eq('user_id', auth.userId)
-          .eq('date', session.date)
+      ? removeWildcardForDate(ctx, auth.userId, session.date)
       : Promise.resolve(),
     options.emitFeedAndPush && (summary.workSetsCount >= 1 || cardioMin > 0)
       ? insertFeedEvent(ctx, auth.couple.id, auth.userId, 'session_completed', sessionId, {

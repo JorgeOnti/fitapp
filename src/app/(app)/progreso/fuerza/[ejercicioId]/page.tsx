@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { sideSuffix } from '@/domain/exercise-units';
 import { requireUser } from '@/server/auth';
 import { getDefaultServerContext } from '@/server/context';
 import { getExerciseProgress } from '@/server/queries/stats';
@@ -32,6 +33,7 @@ export default async function ExerciseProgressPage({
   if (!prog || !prog.exercise) redirect('/progreso/fuerza');
 
   const lt = prog.loadType;
+  const side = sideSuffix(ejercicioId);
   const hasAnyAddedWeight = prog.points.some((p) => p.maxWeightLabel !== null);
   const historyTitle =
     lt === 'tiempo'
@@ -101,7 +103,7 @@ export default async function ExerciseProgressPage({
                 <div key={pt.sessionId} className="space-y-1">
                   <div className="flex justify-between gap-2 text-xs tabular-nums">
                     <span className="text-[var(--text-muted)] shrink-0">{pt.date}</span>
-                    <span className="font-bold text-right">{valueLabel}</span>
+                    <span className="font-bold text-right">{valueLabel}{side}</span>
                   </div>
                   <div className="h-2.5 rounded-full bg-[var(--surface-2)] overflow-hidden">
                     <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${pct}%` }} />

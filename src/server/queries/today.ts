@@ -7,18 +7,17 @@ import type { IsoDow, PlannedDay, TemplateId } from '@/domain/types';
 import type { Database, Tables } from '@/types/database';
 import { requireUser, type AuthenticatedContext } from '../auth';
 import { clearContextMemo, getDefaultServerContext, type ServerContext } from '../context';
-import { loadSharedStreakSummary, recordDailyVisit } from '../services/goals';
+import type { FeedPost } from '../feed';
+import { loadVisitedStreakSummary } from '../services/goals';
 import { loadPartnerAvailability, parseSurveySports } from '../services/helpers';
 import { autoCloseStaleSessions, ensureWeekPlan } from '../services/lazy';
-import type { ScopedBlock } from '../types';
+import { loadPartnerData, type PartnerData } from './partner';
 
-type FeedEventRow = Tables<'feed_events'>;
-type ReactionRow = Tables<'reactions'>;
 type WellbeingRow = Tables<'checkin_wellbeing'>;
 type FoodRow = Tables<'checkin_food'>;
 type HealthNoteRow = Tables<'health_notes'>;
 
-export interface TodayPartnerSummary {
+export interface TodayPartnerSummary extends PartnerData {
   profile: {
     id: string;
     displayName: string;
@@ -28,11 +27,7 @@ export interface TodayPartnerSummary {
   };
   trainedToday: boolean;
   todayStatus: string;
-  lastEvent: FeedEventRow | null;
-  lastEventReactions: ReactionRow[];
-  wellbeing: ScopedBlock<Pick<WellbeingRow, 'energy' | 'sleep' | 'body' | 'water_ml'> | null>;
-  food: ScopedBlock<Pick<FoodRow, 'preset'> | null>;
-  healthNote: ScopedBlock<string | null>;
+  lastEvent: FeedPost | null;
 }
 
 export interface TodayData {
@@ -91,26 +86,6 @@ export interface TodayData {
   partnerSummary: TodayPartnerSummary | null;
 }
 
-function feedTypeToReactionTarget(
-  type: Database['public']['Enums']['feed_type']
-): Database['public']['Enums']['reaction_target'] | null {
-  switch (type) {
-    case 'session_completed':
-      return 'session';
-    case 'sport_logged':
-      return 'sport';
-    case 'cardio_logged':
-      return 'cardio';
-    case 'pr':
-      return 'pr';
-    case 'goal_created':
-    case 'goal_achieved':
-      return 'goal';
-    default:
-      return null;
-  }
-}
-
 interface TodayDates {
   now: Date;
   today: string;
@@ -126,9 +101,6 @@ interface TodayDates {
 async function loadTodaySnapshot(ctx: ServerContext, auth: AuthenticatedContext, d: TodayDates) {
   const partnerId = auth.partner?.id ?? null;
   const memberIds = partnerId ? [auth.userId, partnerId] : [auth.userId];
-  const canReadPartnerWellbeing = Boolean(partnerId && auth.partnerPrivacy?.share_wellbeing);
-  const canReadPartnerFood = Boolean(partnerId && auth.partnerPrivacy?.share_food);
-  const canReadPartnerHealth = Boolean(partnerId && auth.partnerPrivacy?.share_health_notes);
 
   const [
     existingPlanRes,
@@ -151,9 +123,7 @@ async function loadTodaySnapshot(ctx: ServerContext, auth: AuthenticatedContext,
     sharedPropRes,
     partnerAvail,
     partnerFeedRes,
-    pWellRes,
-    pFoodRes,
-    pHealthRes,
+    partnerData,
   ] = await Promise.all([
     ctx.supabase
       .from('weekly_plans')
@@ -249,9 +219,7 @@ async function loadTodaySnapshot(ctx: ServerContext, auth: AuthenticatedContext,
       .select('message_id, shown_on')
       .eq('recipient_id', auth.userId)
       .gte('shown_on', addDaysISO(d.today, -7)),
-    recordDailyVisit(ctx, auth.userId, d.today).then(() =>
-      loadSharedStreakSummary(ctx, auth, d.today, { visitedTodayUserId: auth.userId })
-    ),
+    loadVisitedStreakSummary(ctx, auth, d.today),
     ctx.supabase
       .from('shared_day_proposals')
       .select('*')
@@ -262,49 +230,14 @@ async function loadTodaySnapshot(ctx: ServerContext, auth: AuthenticatedContext,
     partnerId
       ? ctx.supabase
           .from('feed_events')
-          .select('*')
+          .select('*, reactions(user_id, emoji)')
           .eq('couple_id', auth.couple.id)
           .eq('actor_id', partnerId)
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle()
-          .then(async ({ data: lastEvent }) => {
-            const reactionTarget = lastEvent ? feedTypeToReactionTarget(lastEvent.type) : null;
-            if (!lastEvent || !reactionTarget || !lastEvent.ref_id) {
-              return { lastEvent: lastEvent ?? null, reactions: [] as ReactionRow[] };
-            }
-            const { data: reactions } = await ctx.supabase
-              .from('reactions')
-              .select('*')
-              .eq('target_type', reactionTarget)
-              .eq('target_id', lastEvent.ref_id);
-            return { lastEvent, reactions: reactions ?? [] };
-          })
-      : Promise.resolve({ lastEvent: null as FeedEventRow | null, reactions: [] as ReactionRow[] }),
-    canReadPartnerWellbeing && partnerId
-      ? ctx.supabase
-          .from('checkin_wellbeing')
-          .select('energy, sleep, body, water_ml')
-          .eq('user_id', partnerId)
-          .eq('date', d.today)
-          .maybeSingle()
       : Promise.resolve({ data: null }),
-    canReadPartnerFood && partnerId
-      ? ctx.supabase
-          .from('checkin_food')
-          .select('preset')
-          .eq('user_id', partnerId)
-          .eq('date', d.today)
-          .maybeSingle()
-      : Promise.resolve({ data: null }),
-    canReadPartnerHealth && partnerId
-      ? ctx.supabase
-          .from('health_notes')
-          .select('note')
-          .eq('user_id', partnerId)
-          .eq('date', d.today)
-          .maybeSingle()
-      : Promise.resolve({ data: null }),
+    loadPartnerData(ctx, auth, d.today, 'today'),
   ]);
 
   return {
@@ -328,9 +261,7 @@ async function loadTodaySnapshot(ctx: ServerContext, auth: AuthenticatedContext,
     sharedPropRes,
     partnerAvail,
     partnerFeedRes,
-    pWellRes,
-    pFoodRes,
-    pHealthRes,
+    partnerData,
   };
 }
 
@@ -402,9 +333,7 @@ export async function getToday(ctxOverride?: ServerContext): Promise<TodayData |
     sharedPropRes,
     partnerAvail,
     partnerFeedRes,
-    pWellRes,
-    pFoodRes,
-    pHealthRes,
+    partnerData,
   } = snap;
 
   const partnerId = auth.partner?.id ?? null;
@@ -538,8 +467,9 @@ export async function getToday(ctxOverride?: ServerContext): Promise<TodayData |
 
   // Resumen de la pareja respetando estrictamente privacy_settings.
   let partnerSummary: TodayPartnerSummary | null = null;
-  if (auth.partner && auth.partnerPrivacy) {
+  if (auth.partner && partnerData) {
     partnerSummary = {
+      ...partnerData,
       profile: {
         id: auth.partner.id,
         displayName: auth.partner.display_name,
@@ -549,17 +479,7 @@ export async function getToday(ctxOverride?: ServerContext): Promise<TodayData |
       },
       trainedToday: partnerActiveToday,
       todayStatus: partnerStatusToday ?? 'descanso',
-      lastEvent: partnerFeedRes.lastEvent,
-      lastEventReactions: partnerFeedRes.reactions,
-      wellbeing: auth.partnerPrivacy.share_wellbeing
-        ? { locked: false, data: pWellRes.data ?? null }
-        : { locked: true, data: null },
-      food: auth.partnerPrivacy.share_food
-        ? { locked: false, data: pFoodRes.data ?? null }
-        : { locked: true, data: null },
-      healthNote: auth.partnerPrivacy.share_health_notes
-        ? { locked: false, data: pHealthRes.data?.note ?? null }
-        : { locked: true, data: null },
+      lastEvent: partnerFeedRes.data,
     };
   }
 

@@ -28,6 +28,7 @@ import { ChipGroup } from '@/components/ui/ChipGroup';
 import { Stepper } from '@/components/ui/Stepper';
 import { useToast } from '@/components/ui/Toast';
 import { StartCountdownOverlay } from '@/components/workout/StartCountdownOverlay';
+import { formatExerciseTarget, sideSuffix } from '@/domain/exercise-units';
 import { playRestChime, playTimerGo, playTimerTick, unlockAudio, vibrate } from '@/lib/haptics';
 import {
   buildSnapshot,
@@ -72,6 +73,7 @@ import {
   buildInitialLocalState,
   fmtNum,
   ghostFor,
+  holdIntervalResult,
   newSet,
   nextSetIndex,
   normalizeLocal,
@@ -110,6 +112,7 @@ interface ActiveHoldTimer {
   setId: string;
   phase: 'prep' | 'running' | 'paused';
   targetSeconds: number;
+  firstSideSeconds: number | null;
   endsAtMs: number;
   pausedRemainingMs: number;
 }
@@ -169,6 +172,7 @@ const WorkoutExerciseCard = memo(function WorkoutExerciseCard({
   drafts,
   handlersRef,
 }: WorkoutExerciseCardProps) {
+  const side = sideSuffix(ex.exerciseId);
   let workNumber = 0;
   const hasWarmups = ex.sets.some((s) => s.isWarmup);
   const workSets = ex.sets.filter((s) => !s.isWarmup);
@@ -209,12 +213,18 @@ const WorkoutExerciseCard = memo(function WorkoutExerciseCard({
             ) : null}
           </div>
           <p className="text-xs text-[var(--text-muted)] tabular-nums">
-            {ex.plannedSets} × {ex.repsMin}-{ex.repsMax}
-            {ex.loadType === 'tiempo' ? ' s' : ''} · descanso {ex.restSeconds} s
+            {formatExerciseTarget(ex.exerciseId, ex.loadType, ex.plannedSets, ex.repsMin, ex.repsMax)}
+            {' · '}descanso {ex.restSeconds} s
           </p>
+          {side ? (
+            <p className="text-xs font-medium text-[var(--accent)] mt-1">
+              Registra {ex.loadType === 'tiempo' ? 'el tiempo' : 'las reps'}{side}, sin sumarlos.
+              {' '}Marca la serie al terminar ambos lados.
+            </p>
+          ) : null}
           {ex.lastSummary ? (
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
-              ↺ Última vez: <span className="font-semibold text-[var(--text)]">{ex.lastSummary}</span>
+              ↺ Última vez: <span className="font-semibold text-[var(--text)]">{ex.lastSummary}{side}</span>
             </p>
           ) : null}
           {ex.suggestedWeight != null && ex.progressionHint && ex.progressionHint !== 'mantener' ? (
@@ -255,8 +265,9 @@ const WorkoutExerciseCard = memo(function WorkoutExerciseCard({
                     : 'bg-[var(--accent)]/20 text-[var(--accent)]'
               }`}
             >
+              {side ? (activeHold.firstSideSeconds === null ? 'Lado 1 de 2 · ' : 'Lado 2 de 2 · ') : ''}
               {activeHold.phase === 'prep'
-                ? 'Prepárate…'
+                ? activeHold.firstSideSeconds === null ? 'Prepárate…' : 'Cambia de lado'
                 : activeHold.phase === 'paused'
                   ? 'En pausa'
                   : 'En curso'}
@@ -283,9 +294,8 @@ const WorkoutExerciseCard = memo(function WorkoutExerciseCard({
                 : formatTimerMMSS(holdRemainingSec)}
             </p>
             <p className="text-xs text-[var(--text-muted)] tabular-nums">
-              {activeHold.phase === 'prep'
-                ? `Inicia en ${Math.max(1, holdRemainingSec)} · meta ${activeHold.targetSeconds} s`
-                : `meta ${activeHold.targetSeconds} s`}
+              {activeHold.phase === 'prep' ? `Inicia en ${Math.max(1, holdRemainingSec)} · ` : ''}
+              Meta: {activeHold.targetSeconds} s{side}
             </p>
           </div>
 
@@ -318,9 +328,11 @@ const WorkoutExerciseCard = memo(function WorkoutExerciseCard({
                     </>
                   )}
                 </Chip>
-                <Chip showCheck={false} onClick={() => handlersRef.current.extendHoldTimer(10)}>
-                  +10 s
-                </Chip>
+                {activeHold.firstSideSeconds === null ? (
+                  <Chip showCheck={false} onClick={() => handlersRef.current.extendHoldTimer(10)}>
+                    +10 s
+                  </Chip>
+                ) : null}
                 {holdSet ? (
                   <Chip showCheck={false} onClick={() => handlersRef.current.startHoldTimer(ex, holdSet)}>
                     <RotateCcw className="w-3.5 h-3.5 inline mr-1" aria-hidden="true" />
@@ -328,7 +340,7 @@ const WorkoutExerciseCard = memo(function WorkoutExerciseCard({
                   </Chip>
                 ) : null}
                 <Chip selected showCheck={false} onClick={() => handlersRef.current.finishHoldTimerEarly()}>
-                  ✓ Guardar
+                  {side && activeHold.firstSideSeconds === null ? 'Cambiar de lado' : '✓ Guardar'}
                 </Chip>
               </>
             )}
@@ -411,7 +423,7 @@ const WorkoutExerciseCard = memo(function WorkoutExerciseCard({
                   −
                 </button>
                 <input
-                  aria-label={isTime ? `Segundos serie ${label}` : `Repeticiones serie ${label}`}
+                  aria-label={`${isTime ? 'Segundos' : 'Repeticiones'}${side} serie ${label}`}
                   inputMode="numeric"
                   value={rValue}
                   placeholder={rGhost}
@@ -447,6 +459,7 @@ const WorkoutExerciseCard = memo(function WorkoutExerciseCard({
                 data-testid={`complete-set-${ex.position}-${s.setIndex}`}
                 aria-label={`Completar serie ${label} de ${ex.name}`}
                 aria-pressed={s.completed}
+                disabled={Boolean(side && activeHold?.setId === s.id)}
                 onClick={() => handlersRef.current.toggleCompleteSet(ex, s)}
                 className={`min-w-[48px] min-h-[48px] w-[48px] h-[48px] rounded-xl inline-flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer ${
                   s.completed ? 'bg-[var(--success)] text-[#0F1115]' : 'bg-[var(--accent)] text-[var(--accent-fg)]'
@@ -471,7 +484,7 @@ const WorkoutExerciseCard = memo(function WorkoutExerciseCard({
             onClick={() => handlersRef.current.startHoldTimer(ex, nextPendingTimeSet)}
           >
             <Timer className="w-4 h-4 inline mr-1" aria-hidden="true" />
-            Cronómetro ({nextPendingTimeTargetSec} s)
+            Cronómetro ({nextPendingTimeTargetSec} s{side})
           </Chip>
         ) : null}
         <Chip onClick={() => handlersRef.current.addSet(ex)} showCheck={false}>
@@ -820,7 +833,9 @@ export function WorkoutLoggerClient({
   function startHoldTimer(ex: LocalExerciseState, s: LocalSetState) {
     unlockAudio();
     setTimer(null);
-    const targetSeconds = Math.max(5, s.seconds ?? s.ghostSeconds ?? ex.repsMin);
+    const current = holdTimerRef.current;
+    const firstSideSeconds = current?.setId === s.id ? current.firstSideSeconds : null;
+    const targetSeconds = firstSideSeconds ?? Math.max(5, s.seconds ?? s.ghostSeconds ?? ex.repsMin);
     const now = Date.now();
     holdLastBeepRef.current = null;
     setHoldNowMs(now);
@@ -829,6 +844,7 @@ export function WorkoutLoggerClient({
       setId: s.id,
       phase: 'prep',
       targetSeconds,
+      firstSideSeconds,
       endsAtMs: now + 3000,
       pausedRemainingMs: 0,
     });
@@ -875,23 +891,38 @@ export function WorkoutLoggerClient({
     setHoldTimer(null);
   }
 
+  function finishHoldInterval(cur: ActiveHoldTimer, seconds: number) {
+    const ex = sessionRef.current.exercises.find((item) => item.id === cur.exId);
+    const s = ex?.sets.find((item) => item.id === cur.setId);
+    if (!ex || !s || s.completed) {
+      setHoldTimer(null);
+      return;
+    }
+    const result = holdIntervalResult(ex.exerciseId, cur.firstSideSeconds, seconds);
+    if (!result.complete) {
+      holdLastBeepRef.current = null;
+      setHoldTimer({
+        ...cur,
+        phase: 'prep',
+        firstSideSeconds: result.seconds,
+        targetSeconds: result.seconds,
+        endsAtMs: Date.now() + 3000,
+        pausedRemainingMs: 0,
+      });
+      showToast({ message: 'Cambia de lado · falta el segundo lado' });
+      return;
+    }
+    toggleCompleteSet(ex, s, result.seconds);
+    showToast({ message: `✓ ${ex.name} guardado (${result.seconds} s${sideSuffix(ex.exerciseId)})` });
+  }
+
   function finishHoldTimerEarly() {
     const cur = holdTimerRef.current;
-    if (!cur) return;
+    if (!cur || cur.phase === 'prep') return;
     const now = Date.now();
     const remainingMs =
       cur.phase === 'paused' ? cur.pausedRemainingMs : Math.max(0, cur.endsAtMs - now);
-    const actualSeconds =
-      cur.phase === 'prep'
-        ? cur.targetSeconds
-        : Math.max(1, cur.targetSeconds - Math.ceil(remainingMs / 1000));
-    setHoldTimer(null);
-    const ex = sessionRef.current.exercises.find((item) => item.id === cur.exId);
-    const s = ex?.sets.find((item) => item.id === cur.setId);
-    if (ex && s && !s.completed) {
-      toggleCompleteSet(ex, s, actualSeconds);
-      showToast({ message: `✓ ${ex.name} guardado (${actualSeconds} s)` });
-    }
+    finishHoldInterval(cur, Math.max(1, cur.targetSeconds - Math.ceil(remainingMs / 1000)));
   }
 
   const holdActive = holdTimer !== null && holdTimer.phase !== 'paused';
@@ -919,15 +950,9 @@ export function WorkoutLoggerClient({
         }
       } else if (cur.phase === 'running') {
         if (left <= 0) {
-          setHoldTimer(null);
           playRestChime();
           vibrate([200, 100, 200]);
-          const ex = sessionRef.current.exercises.find((item) => item.id === cur.exId);
-          const s = ex?.sets.find((item) => item.id === cur.setId);
-          if (ex && s && !s.completed) {
-            toggleCompleteSet(ex, s, cur.targetSeconds);
-            showToast({ message: `🔥 ¡${ex.name} listo! (${cur.targetSeconds} s)` });
-          }
+          finishHoldInterval(cur, cur.targetSeconds);
         } else if (left <= 3) {
           const beepKey = `run:${cur.setId}:${left}`;
           if (holdLastBeepRef.current !== beepKey) {
@@ -1648,7 +1673,7 @@ export function WorkoutLoggerClient({
                 onClick={() => (sheetTarget ? swapExercise(sheetTarget, exRow) : addExerciseToSession(exRow))}
                 className="cv-auto min-h-[48px] w-full rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 py-2 text-left cursor-pointer"
               >
-                <p className="text-sm font-bold">{exRow.name}</p>
+                <p className="text-sm font-bold">{exRow.name}{sideSuffix(exRow.id)}</p>
                 <p className="text-xs text-[var(--text-muted)]">
                   {targetMuscle && exRow.primary_muscle === targetMuscle ? '⭐ mismo músculo · ' : ''}
                   {exRow.primary_muscle}

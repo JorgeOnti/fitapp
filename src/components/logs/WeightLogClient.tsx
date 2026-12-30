@@ -12,10 +12,12 @@ import { logBodyWeight, logMeasurements } from '@/server/actions/daily-social';
 export function WeightLogClient({
   date,
   unit,
+  shared,
   lastWeightKg,
 }: {
   date: string;
   unit: 'kg' | 'lb';
+  shared: boolean;
   lastWeightKg: number | null;
 }) {
   const router = useRouter();
@@ -52,7 +54,7 @@ export function WeightLogClient({
 
       <section className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-5 space-y-4 text-center">
         <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-          🔒 Privado por defecto
+          {shared ? 'Compartido con tu pareja' : '🔒 Privado'}
         </p>
         <Stepper
           value={value}

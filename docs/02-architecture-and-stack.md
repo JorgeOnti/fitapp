@@ -58,7 +58,7 @@
 | A18 | Fotos | **Supabase Storage**, bucket privado, URLs firmadas; compresión y borrado de EXIF en el cliente | D §13.3.7. |
 | A19 | Pruebas | **Vitest** (unidad + integración contra un proyecto Supabase de pruebas) + **Playwright** (E2E con viewport móvil) | No hay Docker en la máquina de desarrollo → no se usa Supabase local. |
 | A20 | Entornos | 2 proyectos Supabase gratis: **`fitapp-dev`** (desarrollo, preview y pruebas) y **`fitapp-prod`** | Aislar datos reales de las pruebas. |
-| A21 | Realtime | **No en el MVP.** El feed se refresca al enfocar la app y al tirar para actualizar; la inmediatez la dan los push | Simplicidad. |
+| A21 | Realtime | **No en el MVP.** `AppShell` refresca al volver al primer plano, recuperar el foco o reconectarse. Las acciones propias revalidan las vistas afectadas. | Evita suscripciones persistentes. |
 
 ---
 
@@ -143,10 +143,11 @@ flowchart LR
 2. **Escrituras:** Server Actions validan entrada con Zod, obtienen el usuario con `supabase.auth.getClaims()` (rechazan si no hay sesión), ejecutan la lógica pura de `src/domain/` y escriben con el cliente del usuario (RLS aplica también a escrituras).
 3. **Secret key (admin):** solo en `src/server/supabase/admin.ts` (importa `server-only`). Usos permitidos y únicos: (a) leer suscripciones push y preferencias de la pareja para enviar push, (b) escribir `push_log`, (c) la ruta del recordatorio semanal, (d) scripts de siembra locales. Una prueba de Fase 3 verifica que ningún archivo fuera de esas rutas importa `admin.ts`.
 4. **Cálculos derivados:** kcal, volumen, e1RM y PRs se calculan en el servidor al terminar la actividad (con el peso corporal del dueño, que el dueño sí puede leer) y se **guardan** en la fila de la actividad. Así la pareja ve las kcal sin poder leer el peso (D §10.1, D §13.4).
-5. **Rachas, estadísticas y mapa de calor:** se calculan al consultar, en el servidor, con funciones puras sobre datos compartidos (planes, actividades, comodines). No hay tablas de agregados en el MVP (2 usuarios, volumen mínimo).
+5. **Rachas, estadísticas y mapa de calor:** `buildMemberDayMap` agrupa por persona y fecha local los planes, sesiones cerradas con indicador de serie de trabajo, deportes, cardio, comodines y visitas. `streakTotals` calcula la racha actual y la mejor. La compartida exige que ambos sumen en la misma fecha. Solo el estado `activo` cuenta para los días activos de Progreso, metas y resumen semanal (D §12, §15.1).
+   - `recordDailyVisit` registra la entrada del usuario autenticado en `daily_visits` sin duplicar `(user_id, date)`. Las consultas de rachas esperan la escritura y comparten el resultado en la misma petición. Si falla, solo cuentan visitas ya almacenadas. Una visita solo suma por sí misma cuando el plan indica descanso.
 6. **Tareas perezosas** (en vez de cron):
    - `ensureWeekPlan(userId, weekStart)`: al abrir Hoy/Plan, si no hay plan para la semana actual y existe una encuesta anterior, se genera con las respuestas de la semana pasada (`auto_generated = true`) (D §6.3.5).
-   - Para semanas pasadas sin plan (el usuario no abrió la app), la lógica de rachas usa un **plan virtual** generado en memoria con la última encuesta anterior (D §12.1).
+   - Una fecha sin plan ni actividad suficiente se considera neutra; no se infieren descansos visitados ni fallos (D §12.1).
    - `autoCloseStaleSessions(userId)`: al leer Hoy o una sesión, cierra sesiones `in_progress` cuya última serie (o inicio) tenga más de 3 h (D §6.5.10).
 
 ### 3.3 Secuencia: terminar un entreno
@@ -209,7 +210,13 @@ fitapp/
 │  │  ├─ 0003_rls_policies.sql
 │  │  ├─ 0004_functions.sql       # save_week_plan, triggers
 │  │  ├─ 0005_storage.sql
-│  │  └─ 0006_library_seed.sql    # ejercicios y deportes de fábrica (generado)
+│  │  ├─ 0006_library_seed.sql
+│  │  ├─ 0007_personalization_live_workout.sql
+│  │  ├─ 0008_library_seed_v2.sql
+│  │  ├─ 0009_cardio_escalera_enum.sql
+│  │  ├─ 0010_weekly_features_profile_avatar.sql  # incluye daily_visits
+│  │  ├─ 0011_streak_reminder_push_type.sql
+│  │  └─ 0012_post_reactions.sql                  # reacciones por publicación
 │  └─ snippets/                   # SQL de verificación manual (advisors, conteos)
 ├─ src/
 │  ├─ proxy.ts                    # refresco de sesión + redirección a /login
@@ -297,14 +304,14 @@ fitapp/
 - Días de la semana: `smallint` 1–7 (1 = lunes … 7 = domingo).
 - Pesos siempre en **kg** `numeric(8,3)` + valor y unidad capturados (D §9.1).
 - Ids de sesiones, ejercicios de sesión y series los genera el **cliente** (UUID v4) para que la cola offline sea idempotente.
-- Ejercicios y deportes de fábrica usan ids de texto estables (slugs) y viven también en `src/domain/library.ts` / `sports.ts`; la migración `0006` se genera desde esos archivos (una prueba verifica que coinciden).
+- Ejercicios y deportes de fábrica usan ids de texto estables (slugs) en `src/domain/library.ts` / `sports.ts`. `exercise-units.ts` usa el id del catálogo (no el de la sesión) para indicar pierna, brazo o lado sin duplicar series ni modificar el historial. La semilla se verifica con `npm run gen:seed:check`.
 - Datos con privacidad distinta van en **tablas distintas** (RLS es por fila, no por columna): bienestar, comida, notas de salud y molestias están separadas.
 
 ### 5.2 Mapa de privacidad por tabla
 
 | Alcance (D §13) | Tablas | Visible para la pareja |
 |---|---|---|
-| Siempre compartido | `couples`, `profiles`, `privacy_settings`, `weekly_surveys`, `weekly_plans`, `plan_days`, `plan_exercises`, `plan_cardio_blocks`, `workout_sessions`, `session_exercises`, `sets`, `cardio_logs`, `sport_logs`, `personal_records`, `wildcards`, `reactions`, `motivation_messages`, `nudges`, `team_goals`, `shared_day_proposals`, `feed_events`, `achievements`, `exercises`, `sports` | Sí |
+| Siempre compartido | `couples`, `profiles`, `privacy_settings`, `weekly_surveys`, `weekly_plans`, `plan_days`, `plan_exercises`, `plan_cardio_blocks`, `workout_sessions`, `session_exercises`, `sets`, `cardio_logs`, `sport_logs`, `personal_records`, `wildcards`, `daily_visits`, `reactions`, `motivation_messages`, `nudges`, `team_goals`, `shared_day_proposals`, `feed_events`, `achievements`, `exercises`, `sports` | Sí |
 | `body` (Peso y medidas) | `body_weights`, `body_measurements` | Solo si `share_body` |
 | `food` (Alimentación) | `checkin_food`, `nutrition_settings` | Solo si `share_food` |
 | `health` (Notas de salud y molestias) | `health_notes`, `survey_pains` | Solo si `share_health_notes` |
@@ -314,9 +321,11 @@ fitapp/
 
 ### 5.3 DDL
 
+Referencia de esquema. La fuente ejecutable es `supabase/migrations/`, en orden. `0012` vincula las reacciones anteriores a la publicación correspondiente por pareja, autor, tipo, referencia y fecha; si no hay coincidencia, conserva la fila histórica sin `event_id`. Los nuevos registros usan solo `event_id`, no `ref_id`: dos publicaciones de una meta son independientes y los logros sin referencia también admiten reacciones.
+
 ```sql
 -- =========================================================
--- 0001_enums_and_tables.sql
+-- Esquema de referencia con visitas (0010) y reacciones (0012)
 -- =========================================================
 create extension if not exists pgcrypto;
 
@@ -702,18 +711,28 @@ create table public.wildcards (
   unique (user_id, date)
 );
 
+create table public.daily_visits (
+  user_id     uuid not null references public.profiles(id) on delete cascade,
+  date        date not null,
+  created_at  timestamptz not null default now(),
+  primary key (user_id, date)
+);
+
 create table public.reactions (
   id           uuid primary key default gen_random_uuid(),
   couple_id    uuid not null references public.couples(id) on delete cascade,
   user_id      uuid not null references public.profiles(id) on delete cascade,
-  target_type  public.reaction_target not null,
-  target_id    uuid not null,
+  event_id     uuid,
+  target_type  public.reaction_target,                    -- histórico
+  target_id    uuid,                                      -- histórico
   target_owner uuid not null references public.profiles(id) on delete cascade,
   emoji        text not null check (char_length(emoji) between 1 and 16),
   created_at   timestamptz not null default now(),
-  unique (user_id, target_type, target_id, emoji)
+  unique (user_id, target_type, target_id),
+  check (event_id is not null or (target_type is not null and target_id is not null))
 );
 create index on public.reactions (target_type, target_id);
+create unique index reactions_event_user_unique on public.reactions (event_id, user_id);
 
 create table public.motivation_messages (
   id          uuid primary key default gen_random_uuid(),
@@ -768,6 +787,7 @@ create table public.feed_events (
   created_at  timestamptz not null default now()
 );
 create index on public.feed_events (couple_id, created_at desc);
+alter table public.reactions add foreign key (event_id) references public.feed_events(id) on delete cascade;
 
 create table public.achievements (
   user_id      uuid not null references public.profiles(id) on delete cascade,
@@ -891,6 +911,7 @@ create policy bw_delete on public.body_weights for delete to authenticated
 | `exercises`, `sports` | P5 | Filas de fábrica (`owner_id is null`) inmutables. |
 | `favorites`, `push_subscriptions`, `message_views`(`recipient_id`) | P4 | — |
 | `weekly_surveys`, `weekly_plans`, `wildcards`, `achievements`, `sport_logs` | P1 | — |
+| `daily_visits` | P1 | La pareja puede leer. Solo el dueño puede insertar o eliminar su visita. Sin UPDATE. |
 | `plan_days` | P1 | WITH CHECK: `exists (select 1 from weekly_plans w where w.id = plan_id and w.user_id = auth.uid())`. |
 | `plan_exercises`, `plan_cardio_blocks` | P1 | WITH CHECK: el `plan_day_id` pertenece a `auth.uid()`. |
 | `workout_sessions` | P1 | `plan_day_id` (si no es null) pertenece a `auth.uid()`. |
@@ -900,7 +921,7 @@ create policy bw_delete on public.body_weights for delete to authenticated
 | `body_weights`, `body_measurements` | P2 `'body'` | — |
 | `checkin_food`, `nutrition_settings` | P2 `'food'` | — |
 | `checkin_wellbeing` | P2 `'wellbeing'` | — |
-| `reactions` | P3 | INSERT: `user_id = auth.uid()` y `target_owner = private.partner_id()`. DELETE: `user_id = auth.uid()`. Sin UPDATE. |
+| `reactions` | P3 | INSERT propio sobre una publicación de la pareja (incluidas las propias), con `target_owner = feed_events.actor_id` y campos históricos nulos. UPDATE solo del `emoji` propio en una publicación de la pareja. DELETE solo de la reacción propia. |
 | `motivation_messages` | P3 | INSERT/UPDATE/DELETE: `author_id = auth.uid()`. |
 | `nudges` | P3 | INSERT: `from_id = auth.uid()` y `to_id = private.partner_id()`. Sin UPDATE/DELETE. |
 | `team_goals` | P3 | INSERT: `created_by = auth.uid()`. UPDATE: cualquier miembro (USING y WITH CHECK `couple_id = my_couple_id()`). Sin DELETE (se archiva). |
@@ -910,10 +931,11 @@ create policy bw_delete on public.body_weights for delete to authenticated
 
 **Regla de oro de privacidad:** como las tablas con alcance filtran filas completas, cualquier agregado que la pareja calcule (conteos, sumas, gráficas) excluye automáticamente lo privado, y cambiar un switch es retroactivo e inmediato (D §13.3.1–3).
 
-### 6.4 Funciones y triggers (0004_functions.sql)
+### 6.4 Funciones y triggers (0004, 0012)
 
 | Objeto | Tipo | Comportamiento |
 |---|---|---|
+| `public.toggle_feed_reaction(p_event_id uuid, p_emoji text)` | `SECURITY INVOKER`, `search_path = ''` | Identifica al autor de la publicación y escribe con RLS en una transacción. `ON CONFLICT (event_id, user_id)` sustituye un emoji distinto; repetir el mismo elimina la reacción. Devuelve `owner_id, active` o ninguna fila si la publicación no está disponible. |
 | `public.save_week_plan(p jsonb) returns uuid` | `SECURITY INVOKER`, `search_path = ''` | En una transacción: upsert de `weekly_plans` (por `user_id, week_start`), borra `plan_days` con `date >= p.from_date` sin sesión iniciada, inserta días, ejercicios y bloques de cardio del JSON. RLS del llamante aplica. |
 | `trg_profiles_couple_size` | BEFORE INSERT en `profiles` | Error si la pareja ya tiene 2 perfiles. |
 | `trg_profiles_privacy_default` | AFTER INSERT en `profiles` | Inserta `privacy_settings` con valores por defecto (D §13.2). |
@@ -936,6 +958,10 @@ grant update (display_name, avatar_emoji, accent_color, weight_unit, theme, wate
               notify_survey, quiet_start, quiet_end, onboarded_at) on public.profiles to authenticated;
 grant execute on function public.save_week_plan(jsonb) to authenticated;
 revoke execute on function public.save_week_plan(jsonb) from anon, public;
+revoke update on public.daily_visits, public.reactions from authenticated;
+grant update (emoji) on public.reactions to authenticated;
+revoke execute on function public.toggle_feed_reaction(uuid, text) from anon, public;
+grant execute on function public.toggle_feed_reaction(uuid, text) to authenticated;
 ```
 
 Tras cada migración se ejecutan los **advisors de seguridad y rendimiento** de Supabase; el resultado aceptable es **0 errores** y advertencias justificadas por escrito.
@@ -992,7 +1018,7 @@ type ErrorCode = 'UNAUTHENTICATED' | 'VALIDATION' | 'NOT_FOUND' | 'FORBIDDEN' | 
 | auth | `signOut` | — | Borra sesión. |
 | profile | `completeOnboarding` | `{ displayName, avatarEmoji, accentColor, weightUnit, weightValue?, privacy }` | Perfil, `privacy_settings`, pesaje inicial opcional; `onboarded_at`. |
 | profile | `updateProfile` | parcial de columnas permitidas | Perfil actualizado. |
-| profile | `updatePrivacy` | `{ shareBody, shareFood, shareHealthNotes, shareWellbeing }` | Efecto inmediato y retroactivo. |
+| profile | `updatePrivacy` | `{ shareBody, shareFood, shareHealthNotes, shareWellbeing }` | Confirma la fila del dueño antes de revalidar la app. El registro inicial también confirma los permisos antes de guardar el peso. |
 | profile | `updateNutritionGoal` | `{ kcalGoal: number \| null }` | — |
 | profile | `updateReactions` | `{ items: {emoji,label}[6] }` | — |
 | profile | `updateCoupleSettings` | `{ name?, timezone?, wildcardsPerMonth? }` | — |
@@ -1016,8 +1042,8 @@ type ErrorCode = 'UNAUTHENTICATED' | 'VALIDATION' | 'NOT_FOUND' | 'FORBIDDEN' | 
 | workout | `startSession` | `{ sessionId (uuid cliente), planDayId \| null, light: boolean }` | Crea sesión + ejercicios desde el plan; devuelve ejercicios, ghost values y descansos. |
 | workout | `finishSession` | `{ sessionId, effort, note? }` | Calcula resumen (dominio), guarda kcal/volumen/minutos, PRs, logros, `feed_event`, devuelve comodín si lo había; push a la pareja con `after()`. Devuelve `{ minutes, volumeKg, kcal, prs[] }`. |
 | workout | `attachPhoto` / `deletePhoto` | `{ target: 'session'\|'sport'\|'cardio', id, path }` | — |
-| logs | `logSport` | `{ sportId, date, minutes, effort, note? }` | kcal, feed, push, devuelve comodín. |
-| logs | `logCardio` | `{ date, cardioType, minutes, intensity, distanceKm?, note? }` | Igual que arriba (push solo si ≥ 15 min). |
+| logs | `logSport` | `{ sportId, date, minutes, effort, note? }` | kcal, feed y push si corresponde. Devuelve el comodín si la fecha pasa a `activo`. |
+| logs | `logCardio` | `{ date, cardioType, minutes, intensity, distanceKm?, note? }` | Mismo criterio de devolución: el cardio diario incluye bloques, registros sueltos y deportes de categoría cardio. |
 | logs | `deleteLog` | `{ kind, id }` | Borra log y su feed_event. |
 | checkin | `setWellbeing` | `{ date, field: 'energy'\|'sleep'\|'body', value }` | Upsert. |
 | checkin | `addWater` | `{ date, deltaMl: 250\|500\|-250\|-500 }` | Nunca baja de 0. |
@@ -1025,14 +1051,14 @@ type ErrorCode = 'UNAUTHENTICATED' | 'VALIDATION' | 'NOT_FOUND' | 'FORBIDDEN' | 
 | checkin | `setHealthNote` | `{ date, note \| null }` | — |
 | body | `logBodyWeight` | `{ date, value, unit }` | Convierte a kg. |
 | body | `logMeasurements` | `{ date, waist?, hip?, arm?, thigh?, unit: 'cm'\|'in' }` | Convierte a cm. |
-| wildcard | `useWildcard` / `undoWildcard` | `{ date }` | Valida con `streaks.canUseWildcard()`; feed `wildcard_used`. |
-| social | `toggleReaction` | `{ targetType, targetId, emoji }` | Push con deduplicación (§9.4). |
+| wildcard | `useWildcard` / `undoWildcard` | `date` | Valida con `canUseWildcard()`. Deshacer o devolver retira también la publicación `wildcard_used`. |
+| social | `toggleReaction` | `{ eventId, emoji }` | Usa `toggle_feed_reaction` y revalida Hoy y Pareja. Solo notifica al otro autor si se añade o cambia la reacción (§9.4). |
 | social | `saveMotivationMessage` / `deleteMotivationMessage` | `{ id?, context, body }` / `{ id }` | Máx. 20 por autor. |
 | social | `markMessageShown` | `{ messageId, date }` | `message_views`. |
 | goals | `createGoal` | `{ metric, target, periodStart, periodEnd, reward }` | Feed `goal_created`. |
 | goals | `archiveGoal` / `redeemGoal` | `{ goalId }` | — |
 
-La evaluación de metas (`goals.evaluate`) y logros se ejecuta al final de `finishSession`, `logSport`, `logCardio` y `useWildcard`; al lograrse una meta: estado `achieved`, feed y push a ambos.
+`evaluateGoalsAndAchievements` se ejecuta al finalizar un entreno y al registrar deporte o cardio. Las consultas de rachas y progreso de metas se recalculan con los comodines y visitas guardados, sin esperar a otro entreno.
 
 ### 8.3 Route Handlers
 
@@ -1066,16 +1092,17 @@ type SyncResponse = { results: { index: number; ok: boolean; error?: ErrorCode }
 | `getWeekPlan(weekStart, userId?)` | Días con ejercicios/cardio, propuestas de día juntos. |
 | `getSessionForLogging(sessionId)` | Ejercicios, series hechas, ghost values (`lastPerformance`), sugerencias. |
 | `getLastPerformance(exerciseIds)` | Última sesión completada por ejercicio con sus series de trabajo. |
-| `getStatsSummary(range, userId)` | Días activos/planificados, minutos y kcal por categoría, barras de 8 semanas / 12 meses. |
+| `getStatsSummary(range, userId)` | Fechas activas únicas y fechas planificadas por separado. Ventana móvil de 7, 30, 90 o 365 días hasta hoy; minutos, kcal y barras de 8 semanas. |
 | `getExerciseProgress(exerciseId, userId)` | Serie temporal de peso máx., e1RM, volumen; PRs. |
-| `getHeatmap(year, mode: 'me'\|'partner'\|'together')` | Niveles 0–4 por día. |
-| `getMuscleBalance(month, userId)` | Series efectivas por grupo + avisos. |
-| `getStreaks()` | Racha individual (ambos), compartida, mejores, comodines restantes. |
-| `getFeed(cursor?)` | 20 eventos + reacciones + URLs firmadas. |
+| `getHeatmap(year, mode: 'me'\|'partner'\|'together')` | Intensidad por minutos (0–4) o número de miembros activos (0–2) en Juntos. |
+| `getMuscleBalance(month, userId)` | Series efectivas por grupo del primero al último día real del mes + avisos. |
+| `getStreaks()` | Rachas individuales y compartida, actuales y máximas, con visitas confirmadas y saldo de comodines. |
+| `getFeed(cursor?)` | 20 publicaciones con `reactions(user_id, emoji)` por evento y URL firmada cuando hay foto. |
+| `loadPartnerData(ctx, auth, today, view)` | Check-in de la pareja para Hoy. En Pareja añade peso, medidas, meta calórica y molestias, siempre según los permisos del dueño. |
 | `getGoals()` | Metas activas e históricas con progreso y aporte por usuario. |
 | `getSettings()` | Perfil, privacidad, notificaciones, reacciones, mensajes propios, favoritos, personalizados. |
 
-Datos privados de la pareja que no se pueden leer llegan como `null`/vacío y la UI muestra "🔒 Privado" (D §13.3.2).
+Los permisos del dueño y RLS protegen cada grupo. Si falta permiso, no se consulta el grupo y `ScopedBlock` devuelve `{ locked: true, data: null }` ("🔒 Privado"). Con permiso y sin datos, `locked: false` permite mostrar "Sin registro". Los valores con permisos opcionales no se incluyen en el feed ni en push (D §13.3).
 
 ---
 
@@ -1105,7 +1132,7 @@ Opciones de envío: `TTL` 12 h, `urgency: 'normal'` (`'high'` para empujones). E
 | Tipo (`push_type`) | Origen | Destinatario | Preferencia |
 |---|---|---|---|
 | `partner_done` | `finishSession`, `logSport`, `logCardio` (≥ 15 min) | Pareja | `notify_partner_done` |
-| `reaction` | `toggleReaction` (solo al añadir) | Dueño del elemento | `notify_reactions` |
+| `reaction` | `toggleReaction` al añadir o sustituir en una publicación ajena | Autor de la publicación | `notify_reactions` |
 | `nudge` | `sendNudge` | Pareja | `notify_nudges` |
 | `goal_achieved` | Evaluación de metas | Ambos | `notify_goals` |
 | `survey_reminder` | `/api/cron/survey-reminder` | Cada usuario sin encuesta | `notify_survey` |
@@ -1114,7 +1141,7 @@ Opciones de envío: `TTL` 12 h, `urgency: 'normal'` (`'high'` para empujones). E
 
 1. Leer (admin) preferencias, `quiet_start/quiet_end` del destinatario y zona horaria de la pareja.
 2. **Horas silenciosas:** si la hora local está en el rango (con cruce de medianoche, ej. 22:00–07:00), no se envía (D §14.8); el evento sigue en el feed.
-3. **Deduplicación de reacciones:** máximo 1 push por (destinatario, elemento) cada 10 min, consultando `push_log`.
+3. **Deduplicación de reacciones:** máximo 1 push por (destinatario, `event_id`) cada 10 min, consultando `push_log`. Nunca por reacciones propias ni al retirarlas.
 4. **Recordatorio semanal:** máximo 1 por usuario y semana.
 5. Enviar a todas las suscripciones del usuario; si el servicio responde **404/410**, borrar la suscripción; registrar en `push_log`.
 6. Nunca registrar en logs el contenido de datos privados.
@@ -1225,9 +1252,10 @@ Todas deterministas: sin `Date.now()` interno (la fecha "hoy" y la zona horaria 
 | `calories.ts` | `kcal(met, weightKg, minutes)`, `roundKcal()`, `metStrength(effort)`, `metCardio(type, intensity, distanceKm?, minutes?)`, `metSport(sport, effort)`, `estimatedIntake(goal, preset)` | D §10 |
 | `strength.ts` | `e1rm(weightKg, reps)`, `setVolume()`, `exerciseVolume(sets, loadType)`, `detectPRs(history, sessionSets)`, `sessionSummary()` | D §9.6–9.8 |
 | `units.ts` | `toKg(value, unit)`, `fromKg(kg, unit)`, `formatWeight(kg, unit, captured?)`, `cmToIn`, `inToCm` | D §9.1 |
-| `dates.ts` | `localDate(instant, tz)`, `weekStartOf(date)`, `isoWeekLabel()`, `daysOfWeek(weekStart)`, `isInQuietHours(time, start, end)` | D §2 |
-| `streaks.ts` | `dayStatus(day)`, `individualStreak(days, today)`, `sharedStreak(daysA, daysB, today)`, `bestStreak()`, `canUseWildcard(...)`, `wildcardsRemaining(...)` | D §12 |
-| `stats.ts` | `activityCategory()`, `periodSummary()`, `weeklyBreakdown()`, `heatmapLevel(minutes)`, `togetherHeatmap()` | D §15.1–15.3 |
+| `exercise-units.ts` | `sideSuffix(exerciseId)`, `formatExerciseTarget(...)`, `formatPersonalRecord(...)` | D §9.1 |
+| `dates.ts` | `localDate(instant, tz)`, `weekStartOf(date)`, `monthEndISO(month)`, `isoWeekLabel()`, `daysOfWeek(weekStart)`, `isInQuietHours(time, start, end)` | D §2 |
+| `streaks.ts` | `dayStatus(day, today)`, `streakTotals(days, today?, partnerDays?)`, `canUseWildcard(...)`, `wildcardsRemaining(...)` | D §12 |
+| `stats.ts` | `activeDatesInRange(...)`, `activityCategory()`, `periodSummary()`, `heatmapLevel(minutes)`, `togetherHeatmapLevel()` | D §15.1–15.3 |
 | `balance.ts` | `effectiveSetsByMuscle()`, `balanceWarnings()` | D §15.4 |
 | `motivation.ts` | `resolveContext(state)`, `pickMessage(context, partnerMessages, views, templates, date)`, `renderTemplate()` | D §14.3 |
 | `goals.ts` | `goalProgress(goal, activities)`, `isAchieved()` | D §14.6 |
@@ -1256,7 +1284,7 @@ Todas deterministas: sin `Date.now()` interno (la fecha "hoy" y la zona horaria 
 
 1. Crear `fitapp-dev` y `fitapp-prod` (región más cercana a México, p. ej. `us-east-1`/`us-west-1`).
 2. Auth: desactivar registro; proveedor email con contraseña; confirmación de email desactivada (las cuentas se crean confirmadas por el script).
-3. Aplicar migraciones `0001`–`0006` (Supabase CLI `db push` contra el proyecto enlazado, o MCP `apply_migration` en orden).
+3. Aplicar las migraciones pendientes de `supabase/migrations/` en orden hasta `0012_post_reactions.sql` **antes de desplegar** la versión que consulta reacciones por evento. No repetir las ya aplicadas. Si `main` despliega automáticamente, coordinar la migración con el push: el nuevo contrato sustituye las escrituras por referencia.
 4. Ejecutar advisors (seguridad y rendimiento) → 0 errores.
 5. `npx tsx scripts/seed-couple.ts` (pide correos, nombres y contraseñas por consola; no se guardan en el repo).
 6. `npx supabase gen types typescript` → `src/types/database.ts`.
@@ -1351,5 +1379,5 @@ Commits pequeños por módulo con prefijos convencionales (`feat:`, `test:`, `do
 | M12 Estadísticas | §8.4, §12 | `queries/stats.ts`, `strength.ts`, `stats.ts`, `balance.ts`, `personal_records`, `achievements` |
 | M13 Motivación en pareja | §7, §8.2 | `reactions`, `motivation_messages`, `message_views`, `nudges`, `team_goals`, `feed_events`, Storage `photos` |
 | M14 Notificaciones push | §9 | `push.ts`, `sw.js`, `push_subscriptions`, `push_log`, Vercel Schedules |
-| M15 Rachas y comodines | §6.4, §12 | `streaks.ts`, `wildcards`, `trg_wildcards_rules` |
+| M15 Rachas y comodines | §6.4, §12 | `streaks.ts`, `day-status.ts`, `daily_visits`, `wildcards`, `trg_wildcards_rules` |
 | M16 PWA | §10 | `manifest.ts`, `sw.js`, iconos, metadata Apple |

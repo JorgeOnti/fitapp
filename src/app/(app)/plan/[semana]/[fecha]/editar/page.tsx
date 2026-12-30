@@ -79,6 +79,7 @@ export default async function EditDayPage({
               }));
             return {
               id: se.id,
+              exerciseId: se.exercise_id,
               name: ex?.name ?? se.exercise_id,
               loadType: ex?.load_type ?? 'ext',
               sets: workSets,

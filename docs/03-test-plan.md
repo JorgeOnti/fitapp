@@ -62,6 +62,8 @@ flowchart TB
 | `npm run test:e2e` | `playwright test` (proyectos `Mobile Safari` y `Mobile Chrome`) | Al cerrar flujos de UI y antes de desplegar |
 | `npm test` | `typecheck` + `lint` + `test:unit` + `test:int` | Gate completo de integración |
 
+Sin Supabase se pueden ejecutar `npm run test:unit` y `npx vitest run tests/integration/flows/push-and-cron.test.ts`. Antes de ejecutar las pruebas con BD, verificar que las variables de prueba apunten al proyecto aislado con las migraciones al día. Las pruebas de flujos y RLS limpian datos; no usar la configuración de producción.
+
 ### 2.2 Fixtures canónicos reutilizables (`tests/fixtures/`)
 
 - **`COUPLE_TZ`**: `'America/Mexico_City'`, `wildcards_per_month = 2`.
@@ -82,7 +84,7 @@ Se ejecutan en `tests/unit/architecture.test.ts` inspeccionando el árbol de arc
 | `ST-02` | Determinismo temporal en `src/domain/**` | Ningún archivo de `src/domain/` invoca `new Date()` sin argumentos ni `Date.now()`. |
 | `ST-03` | Aislamiento de `src/server/supabase/admin.ts` (A §3.2.3, §11) | `admin.ts` contiene `import 'server-only'` en la primera línea; los únicos importadores válidos en `src/` son `src/server/push.ts` y `src/app/api/cron/survey-reminder/route.ts` (además de `scripts/*` y `tests/*`). |
 | `ST-04` | Sin Edge runtime (A §1 A2) | Ningún archivo en `src/app/**` exporta `runtime = 'edge'`. |
-| `ST-05` | Sincronía catálogo TS ↔ semilla SQL (A §5.1) | Ejecutar el generador de semilla en modo `--check` confirma que los 35 ejercicios de `src/domain/library.ts` y 4 deportes de `src/domain/sports.ts` producen byte a byte `0006_library_seed.sql`. |
+| `ST-05` | Sincronía catálogo TS ↔ semilla SQL (A §5.1) | `npm run gen:seed:check` confirma que el catálogo de ejercicios y deportes produce byte a byte `0008_library_seed_v2.sql`. Las unidades por lado no cambian la semilla. |
 | `ST-06` | No-fuga en bundle cliente (A §11) | Tras `next build`, buscar en `.next/static/**` las cadenas `SUPABASE_SECRET_KEY`, `VAPID_PRIVATE_KEY`, `CRON_SECRET` y el valor real de entorno de prueba devuelve `0` coincidencias. |
 | `ST-07` | Lista blanca de payloads compartidos (`src/server/feed.ts`, A §11) | El tipo y validador Zod de `buildFeedPayload` y `push.ts` rechazan claves prohibidas (`weight_kg`, `waist_cm`, `hip_cm`, `arm_cm`, `thigh_cm`, `kcal_goal`, `preset`, `zones`, `health_note`). |
 
@@ -98,6 +100,7 @@ Se ejecutan en `tests/unit/architecture.test.ts` inspeccionando el árbol de arc
 | `UT-DATE-02` | Instante UTC `2026-12-21T06:01:00Z` con `tz = 'America/Mexico_City'` | `localDate = '2026-12-21'` (lunes); `weekStartOf = '2026-12-21'`; `daysOfWeek` devuelve 7 fechas `2026-12-21`..`2026-12-27` con `isodow` `1..7`. |
 | `UT-DATE-03` | `isInQuietHours(t, '22:00', '07:00')` (rango que cruza medianoche) | `'21:59' → false`; `'22:00' → true`; `'00:30' → true`; `'06:59' → true`; `'07:00' → false` (extremo final exclusivo). |
 | `UT-DATE-04` | `isInQuietHours(t, '01:00', '06:00')` (rango mismo día, sin cruce) | `'00:59' → false`; `'01:00' → true`; `'05:59' → true`; `'06:00' → false`. |
+| `UT-DATE-05` | `monthEndISO` para el balance de febrero de 2026 y de 2028, noviembre y diciembre | Último día válido: 28, 29, 30 y 31, respectivamente. |
 
 ### 4.2 Conversión y formato de unidades (`src/domain/units.ts` — D §9.1)
 
@@ -109,13 +112,15 @@ Se ejecutan en `tests/unit/architecture.test.ts` inspeccionando el árbol de arc
 | `UT-UNIT-04` | Conversión cruzada `lb → vista kg` (redondeo a 0.5 kg) | `formatWeight(61.235, 'kg', { value: 135, unit: 'lb' })` | `'61 kg'` (`61.235` redondeado al múltiplo de `0.5` más cercano = `61.0`). |
 | `UT-UNIT-05` | Conversión cruzada `kg → vista lb` (redondeo a 1 lb) | `formatWeight(100, 'lb', { value: 100, unit: 'kg' })` | `'220 lb'` (`100 × 2.20462 = 220.462 → 220`). Con `62.5 kg` → `'138 lb'` (`137.789 → 138`). |
 | `UT-UNIT-06` | Medidas `in ↔ cm` | `inToCm(32)` y `cmToIn(81.3)` | `81.3 cm` (1 decimal) y `32.0 in`. |
+| `UT-UNIT-07` | Ejercicios unilaterales | Zancada, remo a una mano, plancha lateral y plancha frontal | Cantidades por pierna, brazo, lado y sin sufijo, respectivamente. Sin duplicar series, carga ni repeticiones. |
+| `UT-UNIT-08` | Cronómetro de plancha lateral | Primer lado 30 s y segundo 24 s | El primero no completa la serie; el segundo guarda una sola serie de 24 s por lado. Una plancha frontal termina en un intervalo. |
 
 ### 4.3 Biblioteca curada (`src/domain/library.ts` — D §8)
 
 | ID | Verificación | Resultado esperado |
 |---|---|---|
-| `UT-LIB-01` | Integridad del catálogo | Exactamente 35 ejercicios numerados `1..35` sin huecos, slugs únicos, todos con `pattern`, `primary_muscle`, `min_equipment`, `load_type` y `2..3` `technique_tips`. |
-| `UT-LIB-02` | Orden curado (D §8.2) | Para cada par `(pattern, equipment_level)` de la tabla 8.2, la lista curada solo contiene ejercicios cuyo `min_equipment ≤ nivel` y coincide exactamente con los números de D §8.2 (`Casa` no tiene candidatos directos en `tiron_v`, `biceps` ni `triceps`). |
+| `UT-LIB-01` | Integridad del catálogo | 70 ejercicios numerados `1..70` sin huecos, slugs únicos y `2..3` consejos técnicos. |
+| `UT-LIB-02` | Orden curado (D §8.2) | Cada candidato respeta el patrón y equipo disponible. En casa, `tiron_v` y `biceps` no tienen candidatos directos; `triceps` incluye el ejercicio 52. |
 
 ### 4.4 Generador semanal (`src/domain/generator/*` — D §7)
 
@@ -166,9 +171,13 @@ Convención explícita de rotación cíclica para D §7.6: dada la secuencia bas
 | ID | Módulo | Escenario | Resultado esperado |
 |---|---|---|---|
 | `UT-STK-01` | `streaks` | Umbral de día `activo` (D §12.1): (a) sesión solo con series `W` (0 de trabajo); (b) deporte de `14 min`; (c) bloque cardio `10 min` + cardio suelto `5 min` el mismo día; (d) actividad en día de `descanso` | (a) NO activo; (b) NO activo; (c) **SÍ activo** (cardio total del día = `15 min ≥ 15`); (d) **`activo`** (bonus). |
-| `UT-STK-02` | `streaks` | Racha individual (D §12.2): `L activo, M descanso, X comodín, J activo, V activo, S(hoy) pendiente` | Racha actual = **`3`** (`V, J, L`; `S` pendiente, `X` comodín y `M` descanso son neutros). Si `X` fuera `fallado`, racha = **`2`** (`V, J`). |
-| `UT-STK-03` | `streaks` | Racha compartida 💞 (D §12.3): `L: A activo / B descanso`; `M: A comodín / B descanso` (ambos neutros); `X: A descanso / B activo`; `J: A activo / B fallado`; `V: ambos activos`; `S(hoy): ambos pendientes` | Hacia atrás desde `S`: `S` neutro → `V` (+1) → `J` **se detiene** porque B tiene `fallado` (aunque A estuvo activo). Racha compartida = **`1`**. Si en `J` B usa comodín, la racha sube a **`3`** (`V, X, L`, saltando `M` neutro). |
+| `UT-STK-02` | `streaks` | Racha individual: `L activo, M descanso sin visita, X comodín, J activo, V activo, S pendiente` | **4** días de racha (L, X, J, V) y **3** activos. Si X fuera fallado, la racha sería 2 (J, V). |
+| `UT-STK-03` | `streaks` | L, M y X uno descansa sin visita. J: A activo y B falla. V: ambos activos. S: ambos pendientes. | Compartida **1** (V). Si B usa comodín el J, sube a **2** (J y V). Dos comodines en una fecha suman un día compartido, no dos. |
 | `UT-STK-04` | `streaks` | Reglas de comodín (D §12.4): tope `2/mes`, `today = 2027-01-01` | Comodines usados en diciembre (`2/2`) **no** descuentan en enero (`restantes = 2`). Permite `today` (`ene 01`) y `yesterday` (`dic 31`, descontando del cupo de diciembre); rechaza `today - 2`, días de `descanso` y días ya `activo`. |
+| `UT-STK-05` | `streaks` / visitas | Descanso programado para ambos: entra A dos veces y después B. También probar sin plan y con escritura fallida. | A suma una vez. B y la compartida esperan a B. Sin plan no suma la visita; si la escritura falla, solo vale una visita ya guardada. Ningún descanso es un día activo por sí mismo. |
+| `UT-STK-06` | `stats` / `day-status` | Dos sesiones el mismo día; 10 + 5 min de cardio por canales distintos; dos registros de fútbol de 10 y 5 min; fechas futuras y miembros distintos | Una fecha por persona al superar el umbral. El cardio se acumula, los registros cortos de fútbol no. No se mezclan personas ni fechas. Excluir días futuros y fuera del intervalo. |
+| `UT-PRIV-01` | Privacidad y vistas | Permisos completos, parciales, sin datos o de otro dueño; fallo al guardar en Ajustes o en el alta | Mostrar valores autorizados en unidades del lector o "Sin registro"; no consultar ni revelar grupos privados. No confirmar un guardado fallido ni registrar peso inicial si fallan los permisos. |
+| `UT-REACT-01` | Reacciones | Ambos usan emojis iguales o de menús distintos. Añadir, cambiar, quitar y reaccionar a una publicación propia. | Mostrar el emoji de cada persona con su nombre. Solo notificar al autor cuando su pareja añade o sustituye su reacción. |
 | `UT-BAL-01` | `balance` | Series efectivas y avisos (D §15.4): 4 series de `#13 Press banca` (Pecho / Tríceps, Hombros); mes con 7 sesiones desbalanceadas vs. 8 sesiones con 30 series de empuje y 10 de tirón | `#13` suma `pecho=4, triceps=2, hombros=2`. Con 7 sesiones → **`0` avisos**. Con 8 sesiones (`ratio 3.0 > 1.5`) → emite aviso de empuje/tirón. Si pierna `< 25%` → emite `"Las piernas también cuentan 🦵"`. |
 | `UT-MOT-01` | `motivation` | Selección determinista y rotación 7 días (D §14.3) | Si la pareja escribió 2 mensajes para `pareja_ya_entreno` y `m1` se mostró hace 3 días (`message_views`), elige `m2`; al recargar el mismo día devuelve el mismo `m2`; si ambos se vieron en los últimos 7 días, usa mensaje `"cualquiera"` no visto o plantilla del sistema con variables `{pareja}`, `{racha}` interpoladas. |
 | `UT-HM-01` | `stats` | Niveles del mapa de calor (D §15.3) | Minutos `0 → 0`, `1 → 1`, `29 → 1`, `30 → 2`, `59 → 2`, `60 → 3`, `89 → 3`, `90 → 4`, `140 → 4`. Modo `together`: `0, 1 o 2` según miembros activos ese día. |
@@ -197,6 +206,7 @@ Todas se ejecutan en `tests/integration/rls/*.test.ts` contra `fitapp-dev` usand
 | `RLS-07` | **Alcance `wellbeing` (`checkin_wellbeing`) — compartido por defecto** | Con `share_wellbeing = true` (defecto), `clientB` consulta energía/sueño/cuerpo/agua de `USER_A`; luego `USER_A` cambia `share_wellbeing = false` | Por defecto `clientB` lee la fila; al cambiar a `false`, `clientB` recibe `[]` retroactivamente. |
 | `RLS-08` | **Solo dueño (P4):** `favorites`, `push_subscriptions`, `message_views` | `USER_A` crea favorito, suscripción Web Push (con llaves `p256dh`/`auth`) y vista de mensaje; `clientB` consulta las 3 tablas | `clientB` recibe **`[]`** siempre, sin importar el estado de los switches de privacidad. |
 | `RLS-09` | **Solo servidor (P6):** `push_log` | `clientA` y `clientB` intentan `SELECT` e `INSERT` en `push_log` | Rechazado (`42501` / `0` filas); solo el cliente `admin` escribe y lee `push_log`. |
+| `RLS-21` | `feed_events`, `reactions`, `toggle_feed_reaction` | A y B reaccionan a una publicación de A. B cambia su emoji, reacciona a otra publicación con el mismo `ref_id` y retira la primera. | Cada publicación tiene como máximo una reacción por persona. Ambos ven las dos; cada uno modifica solo la suya. Al borrar la publicación se eliminan sus reacciones. |
 
 ### 5.2 Grants por columna, inmutabilidad de catálogo y triggers (A §6.4–6.5)
 
@@ -217,7 +227,7 @@ Todas se ejecutan en `tests/integration/rls/*.test.ts` contra `fitapp-dev` usand
 | `RLS-17` | Subida válida y lectura por la pareja vía URL firmada | `clientA` sube `{couple_id}/{user_a_id}/2026/{uuid}.jpg` (`120 KB`, `image/jpeg`) → éxito. `clientB` obtiene URL firmada (`createSignedUrl`) y descarga `200 OK`; acceso público sin firma al bucket devuelve error (`400/403`). |
 | `RLS-18` | Suplantación de carpeta, borrado cruzado e intruso | `clientB` intenta subir en `{couple_id}/{user_a_id}/...` → rechazado. `clientB` intenta borrar la foto de `USER_A` → rechazado (`0` borrados). `intruderClient` intenta leer o firmar la ruta de `COUPLE_AB` → rechazado. |
 | `RLS-19` | Límites de tamaño y MIME | Subir archivo de `2.5 MB` (`> 2 MB`) o `image/svg+xml` / `text/html` → rechazado por configuración del bucket. |
-| `RLS-20` | Advisors de Supabase (A §6.5) | Consultar advisors de `security` y `performance` tras aplicar `0001..0006` devuelve **`0` errores** (ninguna tabla pública sin RLS, ninguna vista insegura, ninguna función `SECURITY DEFINER` expuesta en `public`). |
+| `RLS-20` | Advisors de Supabase (A §6.5) | Consultar advisors de `security` y `performance` tras aplicar las migraciones hasta `0012` devuelve **`0` errores** (ninguna tabla pública sin RLS, ninguna vista insegura, ninguna función `SECURITY DEFINER` expuesta en `public`). |
 
 ---
 
@@ -232,7 +242,7 @@ Se ejecutan en `tests/integration/flows/*.test.ts` invocando la capa de servidor
 | `IT-FLOW-03` | **Tareas perezosas: auto-plan de lunes y cierre de sesión olvidada** (A §3.2.6, D §6.3.5, §6.5.10) | 1) Sin encuesta en `WEEK_W2`, llamar `getToday()` el lunes genera automáticamente encuesta+plan con `auto_generated = true` y bandera para toast.<br>2) Una sesión `in_progress` cuya última serie fue hace `3 h 05 min` (con 12 series de trabajo) se cierra al leer `getToday()` con `status = 'auto_closed'`, `active_minutes = 30` (`12 × 2.5`), `effort = 'normal'` y `kcal` calculadas. |
 | `IT-FLOW-04` | **Editor híbrido de plan** (D §6.4, A §8.2) | `swapExercise`, `addPlanExercise`, `updatePlanExercise`, `reorderPlanExercises`, `addCardioBlock` y `movePlanDay`: mover a día de descanso traslada la sesión; mover a otro día de fuerza futuro las intercambia; intentar mover a día pasado o a día con `deporte` devuelve `VALIDATION`/`CONFLICT`. |
 | `IT-FLOW-05` | **Día juntos 💞** (D §6.10, §7.11) | `USER_A` llama `proposeSharedDay` para el sábado → mueve su sesión si hacía falta y crea propuesta `proposed`. `USER_B` llama `respondSharedDay({ accept: true })` → estado `accepted`, ambos planes marcan sábado 💞. Cuando ambos completan sesión ese sábado, `getStreaks().togetherSessions` incrementa en `1` y se otorga logro `first_together_session`. |
-| `IT-FLOW-06` | **Comodín y devolución automática** (D §12.4) | En día planificado sin actividad, `useWildcard(hoy)` deja `wildcardsRemaining = 1` y crea `feed_event`. Si más tarde ese mismo día `USER_A` ejecuta `logSport({ sportId: 'fut', minutes: 60, effort: 6 })`, el comodín de hoy se **elimina automáticamente**, `wildcardsRemaining` vuelve a `2` y el día pasa de `comodín` a `activo`. |
+| `IT-FLOW-06` | **Comodín y devolución automática** (D §12.4) | Al aplicar un comodín hoy: +1 personal, la compartida espera a B, 0 días activos y queda 1 comodín. Registrar 60 min de fútbol o 10 min de bici y 5 de deporte cardio (en ambos órdenes). Al alcanzar el umbral vuelve el saldo a 2, desaparece la publicación y hay 1 día activo, sin sumar dos veces a la racha. |
 | `IT-FLOW-07` | **`POST /api/sync` idempotente, límites y recálculo** (A §8.3) | 1) Enviar el mismo lote `[upsert_session, upsert_session_exercise, upsert_set × 4]` **dos veces** devuelve `ok: true` en todos los índices sin duplicar filas.<br>2) Enviar `upsert_set` modificando peso sobre una sesión ya `completed` ejecuta `recomputeSession` y actualiza `volume_kg` y `personal_records`.<br>3) Sin cookie de sesión → `401`; lote con `201` operaciones → `400`. |
 | `IT-FLOW-08` | **Metas en equipo y premios** (D §6.11, §14.6) | `createGoal({ metric: 'sesiones', target: 2, ... })` → `USER_A` termina 1 sesión (`progress = 1/2`, aporte `A:1, B:0`) → `USER_B` termina 1 sesión (`progress = 2/2`, estado pasa a `achieved`, `feed_event` `goal_achieved`, push a ambos) → `redeemGoal` marca `redeemed`. |
 | `IT-PRIV-01` | **Consultas cruzadas y conversión de unidades entre la pareja** (D §9.1, §13.3) | `USER_B` (`lb`) consulta `getExerciseProgress` y `getFeed` de `USER_A` (`kg`, que levantó `100 kg` y pesa `75 kg` privado): `USER_B` recibe `'220 lb'` y las `kcal` quemadas, pero en `getToday`/`getSettings` de pareja los bloques privados llegan `{ locked: true, data: null }` (idéntico haya `0` o `10` registros en BD). |
@@ -257,7 +267,7 @@ Se ejecutan con Playwright en dos perfiles móviles obligatorios: **`iPhone 14`*
 | `UX-TOUCH-07` | Registrar cardio suelto desde botón central `＋` | **≤ 5** | `＋` → `Cardio` → tipo → tiempo/intensidad → `Guardar` (`tapCount <= 5`). |
 | `UX-TOUCH-08` | Pesaje lunes con `"Igual que la última"` en Hoy | **1** | `tapCount === 1` → pesaje del día creado con el último valor y toast con `"Deshacer"`. |
 | `UX-TOUCH-09` | Terminar entreno (esfuerzo `"Normal"` pre-seleccionado, sin foto) | **2** | `Terminar` → `Listo` (`tapCount === 2`) → resumen con kcal/volumen/PRs visible. |
-| `UX-TOUCH-10` | Reaccionar a actividad de la pareja en Hoy o Pareja | **1** | `tapCount === 1` en chip de reacción → contador activo al instante (2º toque la quita). |
+| `UX-TOUCH-10` | Reaccionar en Hoy o Pareja, incluida una publicación propia en Pareja | **1** | Un toque añade la reacción, otro emoji la sustituye y repetir el mismo la quita. No cambia la de la otra persona. |
 | `UX-TOUCH-11` | Enviar Empujón `👊` | **1** | `tapCount === 1` → toast `"Empujón enviado · Deshacer (5 s)"`. |
 | `UX-TOUCH-12` | Usar comodín hoy (`🛋️ Off` desde tarjeta de Hoy) | **≤ 2** | `tapCount <= 2` → tarjeta pasa a `"🛋️ Día off"` + toast con `"Deshacer"`. |
 
@@ -293,9 +303,9 @@ La implementación en la Fase 4 avanzará por bloques y **no podrá pasar al sig
 
 | Gate | Alcance del bloque en Fase 4 | Condición obligatoria de salida |
 |---|---|---|
-| **G0 · Infra y Esquema** | Proyectos Supabase (`fitapp-dev`, `fitapp-prod`), migraciones `0001..0006`, tipos generados, scaffold Next.js 16 + Tailwind v4 + Vitest + Playwright | Migraciones aplicadas sin error, `ST-05` verde y `RLS-20` (advisors Supabase = `0` errores). |
+| **G0 · Infra y Esquema** | Proyectos Supabase (`fitapp-dev`, `fitapp-prod`), migraciones `0001..0012`, tipos generados, scaffold Next.js 16 + Tailwind v4 + Vitest + Playwright | Migraciones aplicadas sin error, `ST-05` verde y `RLS-20` (advisors Supabase = `0` errores). |
 | **G1 · Dominio (TDD)** | `src/domain/**` completo | 100% de `ST-01`, `ST-02` y todos los casos `UT-*` en verde; cobertura de `src/domain/` `≥ 95%`. |
-| **G2 · Seguridad de Datos** | Políticas RLS, triggers, `save_week_plan` y Storage `photos` | 100% de `RLS-01..19` en verde contra `fitapp-dev`. |
+| **G2 · Seguridad de Datos** | Políticas RLS, triggers, `save_week_plan`, `toggle_feed_reaction` y Storage `photos` | 100% de `RLS-01..19` y `RLS-21` en verde contra `fitapp-dev`. |
 | **G3 · Servidor y Sync** | Server Actions, consultas, `/api/sync`, Web Push y cron semanal | 100% de `ST-03`, `ST-04`, `ST-07`, `IT-FLOW-01..08`, `IT-PRIV-01` e `IT-PUSH-01` en verde. |
 | **G4 · UI, UX y PWA** | Pantallas móviles, componentes táctiles, outbox IndexedDB, `sw.js` | 100% de `UX-TOUCH-01..12`, `UX-RULE-01..07`, `UX-A11Y-01` y `PWA-01..04` en verde en WebKit y Chromium móvil. |
 | **G5 · Pre-Deploy y Git** | Build de producción, Vercel y repositorio local `JorgeOnti/fitapp` | `next build` limpio, `ST-06` verde, `npm audit --omit=dev` sin vulnerabilidades altas/críticas, identidad Git local (`JorgeOnti` / `ontiverosc.jorge@gmail.com`), llave SSH `id_ed25519_trabajo` y remoto `git@github.com:JorgeOnti/fitapp.git` verificados sin ningún `.env` en stage, listos para el `git push` del usuario. |
@@ -309,17 +319,17 @@ La implementación en la Fase 4 avanzará por bloques y **no podrá pasar al sig
 | Regla de oro UX (< 10 s, 1 toque, sin texto obligatorio) | D §1, §17 | A §4, §14 | `UX-TOUCH-01..12`, `UX-RULE-01..04`, `UX-A11Y-01` |
 | M1 Acceso, onboarding y perfil (colores únicos, kg/lb) | D §6.2, §16.2 | A §5.3, §6.3, §8.2 | `UT-UNIT-01..06`, `RLS-01`, `RLS-10`, `RLS-11` |
 | M2 Encuesta semanal y auto-repetición | D §6.3 | A §3.2.6, §5.3, §8.2 | `IT-FLOW-01..03`, `UX-TOUCH-01..02`, `UX-RULE-01` |
-| M3 Generador semanal determinista + 35 ejercicios | D §7, §8 | A §12 | `ST-01..02`, `ST-05`, `UT-LIB-01..02`, `UT-GEN-01..13` |
+| M3 Generador semanal determinista + catálogo de ejercicios | D §7, §8 | A §12 | `ST-01..02`, `ST-05`, `UT-LIB-01..02`, `UT-GEN-01..13` |
 | M4 Editor híbrido + favoritos/personalizados + cardio | D §6.4, §7.10, §8.3 | A §6.4, §8.2 | `RLS-08`, `RLS-12`, `RLS-16`, `IT-FLOW-04`, `UX-RULE-03` |
 | M5 Día compartido ("Día juntos 💞") | D §6.10, §7.11 | A §5.3, §8.2, §12 | `UT-GEN-14`, `IT-FLOW-05` |
-| M6 Registro de entreno, ghost text, descanso, PRs, 1RM | D §6.5, §9 | A §8.3, §10.3, §12 | `UT-STR-01..07`, `IT-FLOW-01`, `IT-FLOW-03`, `IT-FLOW-07`, `UX-TOUCH-04..05`, `UX-TOUCH-09`, `UX-RULE-05`, `PWA-03` |
+| M6 Registro de entreno, ghost text, descanso, PRs, 1RM | D §6.5, §9 | A §8.3, §10.3, §12 | `UT-STR-01..07`, `UT-UNIT-07..08`, `IT-FLOW-01`, `IT-FLOW-03`, `IT-FLOW-07`, `UX-TOUCH-04..05`, `UX-TOUCH-09`, `UX-RULE-05`, `PWA-03` |
 | M7 Check-in deportivo y cardio | D §6.6, §10.3–10.5 | A §5.3, §8.2 | `UT-CAL-02..03`, `UT-CAL-05`, `UX-TOUCH-06..07` |
 | M8 Calorías MET e ingesta orientativa | D §10 | A §3.2.4, §12 | `UT-CAL-01..06`, `IT-FLOW-01`, `IT-PRIV-01` |
 | M9 Check-in diario y sugerencia de versión ligera | D §6.7, §11 | A §5.3, §8.2 | `RLS-05..07`, `UX-TOUCH-03`, `UX-RULE-06` |
 | M10 Peso corporal y medidas | D §6.8, §11 | A §5.3, §8.2 | `UT-UNIT-06`, `UT-CAL-04`, `RLS-04`, `UX-TOUCH-08` |
-| M11 Privacidad en servidor entre los 2 usuarios | D §13 | A §5.2, §6, §11 | `ST-03`, `ST-06..07`, `RLS-01..10`, `RLS-17..20`, `IT-PRIV-01`, `UX-RULE-07` |
-| M12 Estadísticas (fuerza, kcal/min, heatmap, balance, logros) | D §15 | A §8.4, §12 | `UT-CAL-05`, `UT-BAL-01`, `UT-HM-01`, `UT-GOAL-01`, `IT-FLOW-01` |
-| M13 Motivación en pareja (feed, reacciones, mensajes, empujón, foto, metas) | D §14.1–14.7 | A §5.3, §7, §8.2 | `UT-MOT-01`, `UT-GOAL-01`, `RLS-13`, `RLS-15`, `RLS-17..19`, `IT-FLOW-08`, `UX-TOUCH-10..11`, `PWA-04` |
+| M11 Privacidad en servidor entre los 2 usuarios | D §13 | A §5.2, §6, §11 | `ST-03`, `ST-06..07`, `RLS-01..10`, `RLS-17..20`, `UT-PRIV-01`, `IT-PRIV-01`, `UX-RULE-07` |
+| M12 Estadísticas (fuerza, kcal/min, heatmap, balance, logros) | D §15 | A §8.4, §12 | `UT-CAL-05`, `UT-DATE-05`, `UT-STK-06`, `UT-BAL-01`, `UT-HM-01`, `UT-GOAL-01`, `IT-FLOW-01` |
+| M13 Motivación en pareja (feed, reacciones, mensajes, empujón, foto, metas) | D §14.1–14.7 | A §5.3, §7, §8.2 | `UT-MOT-01`, `UT-REACT-01`, `UT-GOAL-01`, `RLS-13`, `RLS-15`, `RLS-17..19`, `RLS-21`, `IT-FLOW-08`, `UX-TOUCH-10..11`, `PWA-04` |
 | M14 Notificaciones Web Push y horas silenciosas | D §14.8 | A §9 | `UT-DATE-03..04`, `RLS-08..09`, `IT-PUSH-01` |
-| M15 Rachas (individual/compartida) y comodines | D §12 | A §6.4, §12 | `UT-DATE-01..02`, `UT-STK-01..04`, `RLS-14`, `IT-FLOW-06`, `UX-TOUCH-12` |
+| M15 Rachas (individual/compartida) y comodines | D §12 | A §6.4, §12 | `UT-DATE-01..02`, `UT-STK-01..06`, `RLS-14`, `IT-FLOW-06`, `UX-TOUCH-12` |
 | M16 PWA y resiliencia offline | D §3.1, §9.5, §18 | A §10 | `ST-04`, `PWA-01..04` |

@@ -44,6 +44,23 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
   }, [pathname]);
 
   useEffect(() => {
+    let lastRefresh = 0;
+    const refreshOnReturn = () => {
+      if (document.hidden || !navigator.onLine || Date.now() - lastRefresh < 1000) return;
+      lastRefresh = Date.now();
+      router.refresh();
+    };
+    document.addEventListener('visibilitychange', refreshOnReturn);
+    window.addEventListener('focus', refreshOnReturn);
+    window.addEventListener('online', refreshOnReturn);
+    return () => {
+      document.removeEventListener('visibilitychange', refreshOnReturn);
+      window.removeEventListener('focus', refreshOnReturn);
+      window.removeEventListener('online', refreshOnReturn);
+    };
+  }, [router]);
+
+  useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const resetViewport = () => {
       if (timer) clearTimeout(timer);
@@ -91,7 +108,7 @@ function AppShellInner({ today, activeSession = null, children }: AppShellProps)
     const res = await applyWildcardAction(today);
     if (res.ok) {
       showToast({
-        message: `Día off 🛋️ · Quedan ${res.data.remaining}`,
+        message: `+1 día de racha 🛋️ · Quedan ${res.data.remaining} comodines`,
         onUndo: async () => {
           await undoWildcard(today);
           router.refresh();

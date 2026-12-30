@@ -1,7 +1,9 @@
 import 'server-only';
 import { balanceWarnings, effectiveSetsByMuscle, type BalanceWarning } from '@/domain/balance';
-import { addDaysISO, localDate, weekStartOf } from '@/domain/dates';
+import { addDaysISO, localDate, monthEndISO, weekStartOf } from '@/domain/dates';
+import { formatPersonalRecord } from '@/domain/exercise-units';
 import {
+  activeDatesInRange,
   activityCategory,
   heatmapLevel,
   periodSummary,
@@ -15,7 +17,7 @@ import { formatWeight, fromKg } from '@/domain/units';
 import type { Tables } from '@/types/database';
 import { requireUser } from '../auth';
 import { getDefaultServerContext, type ServerContext } from '../context';
-import { loadSharedStreakSummary, recordDailyVisit } from '../services/goals';
+import { loadVisitedStreakSummary } from '../services/goals';
 import {
   loadExercisesCatalogRows,
   loadSportsCatalogRows,
@@ -46,13 +48,14 @@ export async function getStatsSummary(
   const auth = authRes.data;
 
   const targetUserId = userIdOverride ?? auth.userId;
+  if (targetUserId !== auth.userId && targetUserId !== auth.partner?.id) return null;
   const today = localDate(ctx.now(), auth.couple.timezone);
   const daysBack = range === 'week' ? 6 : range === 'month' ? 29 : range === 'quarter' ? 89 : 364;
   const fromDate = addDaysISO(today, -daysBack);
   const barsStart = addDaysISO(weekStartOf(today), -7 * 7);
   const queryFrom = fromDate < barsStart ? fromDate : barsStart;
 
-  const [sessRes, sportRes, cardioRes, sportsRows, planDaysRes] = await Promise.all([
+  const [sessRes, sportRes, cardioRes, sportsRows, planDaysRes, streaks] = await Promise.all([
     ctx.supabase
       .from('workout_sessions')
       .select('date, active_minutes, kcal')
@@ -79,11 +82,12 @@ export async function getStatsSummary(
       .eq('user_id', targetUserId)
       .gte('date', fromDate)
       .lte('date', today),
+    loadVisitedStreakSummary(ctx, auth, today),
   ]);
 
   const sportCat = new Map(sportsRows.map((s) => [s.id, s.category]));
   const entries: ActivityEntry[] = [];
-  const activeDatesInRange = new Set<string>();
+  const statuses = targetUserId === auth.userId ? streaks.myDayMap : streaks.partnerDayMap;
 
   for (const s of sessRes.data ?? []) {
     entries.push({
@@ -92,7 +96,6 @@ export async function getStatsSummary(
       minutes: s.active_minutes ?? 0,
       kcal: Number(s.kcal ?? 0),
     });
-    if (s.date >= fromDate) activeDatesInRange.add(s.date);
   }
   for (const sl of sportRes.data ?? []) {
     entries.push({
@@ -101,7 +104,6 @@ export async function getStatsSummary(
       minutes: sl.minutes,
       kcal: Number(sl.kcal ?? 0),
     });
-    if (sl.date >= fromDate && sl.minutes >= 15) activeDatesInRange.add(sl.date);
   }
   for (const cl of cardioRes.data ?? []) {
     entries.push({
@@ -110,7 +112,6 @@ export async function getStatsSummary(
       minutes: cl.minutes,
       kcal: Number(cl.kcal ?? 0),
     });
-    if (cl.date >= fromDate && cl.minutes >= 15) activeDatesInRange.add(cl.date);
   }
 
   const breakdown = periodSummary(entries, fromDate, today);
@@ -137,7 +138,7 @@ export async function getStatsSummary(
     fromDate,
     toDate: today,
     targetUserId,
-    activeDays: activeDatesInRange.size,
+    activeDays: activeDatesInRange(statuses, fromDate, today).size,
     plannedDays,
     breakdown,
     weeklyBars,
@@ -267,19 +268,10 @@ export async function getExerciseProgress(
     targetUserId,
     viewerUnit,
     points,
-    prs: (prRes.data ?? []).map((pr) => {
-      const v = Number(pr.value);
-      const isWeightKind = pr.kind === 'peso' || pr.kind === 'e1rm' || (pr.kind === 'volumen' && lt === 'ext');
-      return {
-        ...pr,
-        displayValue: isWeightKind ? fromKg(v, viewerUnit) : v,
-        displayLabel: isWeightKind
-          ? formatWeight(v, viewerUnit)
-          : pr.kind === 'tiempo'
-            ? `${v} s`
-            : `${v} reps`,
-      };
-    }),
+    prs: (prRes.data ?? []).map((pr) => ({
+      ...pr,
+      ...formatPersonalRecord(exerciseId, lt, pr.kind, Number(pr.value), viewerUnit),
+    })),
   };
 }
 
@@ -301,67 +293,25 @@ export async function getHeatmap(
 
   const fromDate = `${year}-01-01`;
   const toDate = `${year}-12-31`;
-  const targetIds =
-    mode === 'me'
-      ? [auth.userId]
-      : mode === 'partner'
-        ? auth.partner
-          ? [auth.partner.id]
-          : []
-        : auth.partner
-          ? [auth.userId, auth.partner.id]
-          : [auth.userId];
-
-  if (targetIds.length === 0) return [];
-
-  const [sessRes, sportRes, cardioRes] = await Promise.all([
-    ctx.supabase
-      .from('workout_sessions')
-      .select('user_id, date, active_minutes')
-      .in('user_id', targetIds)
-      .in('status', ['completed', 'auto_closed'])
-      .gte('date', fromDate)
-      .lte('date', toDate),
-    ctx.supabase
-      .from('sport_logs')
-      .select('user_id, date, minutes')
-      .in('user_id', targetIds)
-      .gte('date', fromDate)
-      .lte('date', toDate),
-    ctx.supabase
-      .from('cardio_logs')
-      .select('user_id, date, minutes')
-      .in('user_id', targetIds)
-      .gte('date', fromDate)
-      .lte('date', toDate),
-  ]);
-
-  const byUserDate = new Map<string, number>();
-  const addMin = (uid: string, date: string, min: number) => {
-    const key = `${uid}:${date}`;
-    byUserDate.set(key, (byUserDate.get(key) ?? 0) + min);
-  };
-
-  for (const s of sessRes.data ?? []) addMin(s.user_id, s.date, s.active_minutes ?? 0);
-  for (const sl of sportRes.data ?? []) addMin(sl.user_id, sl.date, sl.minutes);
-  for (const cl of cardioRes.data ?? []) addMin(cl.user_id, cl.date, cl.minutes);
+  const targetId = mode === 'partner' ? auth.partner?.id : auth.userId;
+  if (!targetId) return [];
+  const today = localDate(ctx.now(), auth.couple.timezone);
+  const streaks = await loadVisitedStreakSummary(ctx, auth, today);
+  const minutesByDate = new Map<string, number>();
+  for (const activity of streaks.activities) {
+    if (activity.date < fromDate || activity.date > toDate) continue;
+    if (mode !== 'together' && activity.userId !== targetId) continue;
+    minutesByDate.set(activity.date, (minutesByDate.get(activity.date) ?? 0) + activity.minutes);
+  }
 
   const cells: HeatmapCell[] = [];
   let cursor = fromDate;
   while (cursor <= toDate) {
-    if (mode === 'together') {
-      const mA = byUserDate.get(`${auth.userId}:${cursor}`) ?? 0;
-      const mB = auth.partner ? (byUserDate.get(`${auth.partner.id}:${cursor}`) ?? 0) : 0;
-      cells.push({
-        date: cursor,
-        minutes: mA + mB,
-        level: togetherHeatmapLevel(mA >= 15, mB >= 15),
-      });
-    } else {
-      const uid = targetIds[0]!;
-      const m = byUserDate.get(`${uid}:${cursor}`) ?? 0;
-      cells.push({ date: cursor, minutes: m, level: heatmapLevel(m) });
-    }
+    const minutes = minutesByDate.get(cursor) ?? 0;
+    const level = mode === 'together'
+      ? togetherHeatmapLevel(streaks.myDayMap.get(cursor) === 'activo', streaks.partnerDayMap.get(cursor) === 'activo')
+      : heatmapLevel(minutes);
+    cells.push({ date: cursor, minutes, level });
     cursor = addDaysISO(cursor, 1);
   }
   return cells;
@@ -386,7 +336,7 @@ export async function getMuscleBalance(
 
   const targetUserId = userIdOverride ?? auth.userId;
   const fromDate = `${month}-01`;
-  const toDate = `${month}-31`;
+  const toDate = monthEndISO(month);
 
   const [sessRes, exRows] = await Promise.all([
     ctx.supabase
@@ -446,10 +396,7 @@ export async function getStreaks(ctxOverride?: ServerContext) {
 
   const today = localDate(ctx.now(), auth.couple.timezone);
   const monthPrefix = today.slice(0, 7);
-  await recordDailyVisit(ctx, auth.userId, today);
-  const summary = await loadSharedStreakSummary(ctx, auth, today, {
-    visitedTodayUserId: auth.userId,
-  });
+  const summary = await loadVisitedStreakSummary(ctx, auth, today);
 
   const usedInMonth = summary.myWildcardDates.filter(
     (d) => d >= `${monthPrefix}-01` && d <= `${monthPrefix}-31`

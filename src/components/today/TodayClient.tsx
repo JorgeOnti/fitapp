@@ -4,12 +4,12 @@ import { ArrowRight, Play, RotateCcw, Sofa, Sparkles, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { PartnerDataRows } from '@/components/couple/PartnerDataRows';
 import { BigButton } from '@/components/ui/BigButton';
 import { Chip } from '@/components/ui/Chip';
 import { ChipGroup } from '@/components/ui/ChipGroup';
 import { NoteToggle } from '@/components/ui/NoteToggle';
 import { PartnerAvatar } from '@/components/ui/PartnerAvatar';
-import { PrivacyLock } from '@/components/ui/PrivacyLock';
 import { ReactionBar } from '@/components/ui/ReactionBar';
 import { StreakFlame } from '@/components/ui/StreakFlame';
 import { useToast } from '@/components/ui/Toast';
@@ -31,27 +31,6 @@ import { proposeSharedDay, respondSharedDay } from '@/server/actions/plan';
 import { repeatLastSurvey } from '@/server/actions/survey';
 import { startSession } from '@/server/actions/workout';
 import type { TodayData } from '@/server/queries/today';
-import type { Database } from '@/types/database';
-
-type ReactionTarget = Database['public']['Enums']['reaction_target'];
-
-function feedToReactionTarget(type: Database['public']['Enums']['feed_type']): ReactionTarget | null {
-  switch (type) {
-    case 'session_completed':
-      return 'session';
-    case 'sport_logged':
-      return 'sport';
-    case 'cardio_logged':
-      return 'cardio';
-    case 'pr':
-      return 'pr';
-    case 'goal_created':
-    case 'goal_achieved':
-      return 'goal';
-    default:
-      return null;
-  }
-}
 
 function formatPartnerLastEvent(
   ev: NonNullable<NonNullable<TodayData['partnerSummary']>['lastEvent']>
@@ -125,7 +104,6 @@ export function TodayClient({ data }: { data: TodayData }) {
   const [waterMl, setWaterMl] = useState(data.wellbeing?.water_ml ?? 0);
   const [food, setFoodState] = useState(data.food?.preset ?? null);
   const [healthNote, setHealthNoteState] = useState(data.healthNote?.note ?? '');
-  const [wildcardToday, setWildcardToday] = useState(Boolean(data.todayWildcard));
   const [pendingStart, setPendingStart] = useState(false);
   const [quickWeightDone, setQuickWeightDone] = useState(false);
   const [waterPulse, setWaterPulse] = useState<{ delta: number; key: number } | null>(null);
@@ -217,14 +195,9 @@ export function TodayClient({ data }: { data: TodayData }) {
   async function handleUseWildcard() {
     const res = await applyWildcardAction(data.today);
     if (res.ok) {
-      setWildcardToday(true);
       showToast({
-        message: `Día off 🛋️ · Quedan ${res.data.remaining}`,
-        onUndo: async () => {
-          await undoWildcard(data.today);
-          setWildcardToday(false);
-          router.refresh();
-        },
+        message: `+1 día de racha 🛋️ · Quedan ${res.data.remaining} comodines`,
+        onUndo: handleUndoWildcard,
       });
       router.refresh();
     } else {
@@ -234,7 +207,6 @@ export function TodayClient({ data }: { data: TodayData }) {
 
   async function handleUndoWildcard() {
     await undoWildcard(data.today);
-    setWildcardToday(false);
     router.refresh();
   }
 
@@ -305,7 +277,6 @@ export function TodayClient({ data }: { data: TodayData }) {
   }
 
   const lastEvent = data.partnerSummary?.lastEvent ?? null;
-  const lastEventTarget = lastEvent ? feedToReactionTarget(lastEvent.type) : null;
   const sessionDone =
     data.todaySession?.status === 'completed' || data.todaySession?.status === 'auto_closed';
 
@@ -445,11 +416,11 @@ export function TodayClient({ data }: { data: TodayData }) {
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </Link>
           </div>
-        ) : wildcardToday ? (
+        ) : data.todayWildcard ? (
           <div className="space-y-3">
             <h2 className="text-xl font-bold font-heading">🛋️ Día off</h2>
             <p className="text-sm text-[var(--text-muted)]">
-              Tu racha está protegida. Quedan {data.streaks.wildcardsRemaining} comodines este mes.
+              El comodín sumó un día a tu racha. Quedan {data.streaks.wildcardsRemaining} este mes.
             </p>
             <Chip onClick={() => void handleUndoWildcard()}>Deshacer comodín</Chip>
           </div>
@@ -772,10 +743,11 @@ export function TodayClient({ data }: { data: TodayData }) {
                     ? '· ✅ Hoy'
                     : data.partnerSummary.todayStatus === 'comodin'
                       ? '· 🛋️ día off'
-                      : data.partnerSummary.todayStatus === 'descanso' ||
-                          data.partnerSummary.todayStatus === 'descanso_visitado'
-                        ? '· descanso'
-                        : '· pendiente'}
+                      : data.partnerSummary.todayStatus === 'descanso_visitado'
+                        ? '· ✅ descanso'
+                        : data.partnerSummary.todayStatus === 'descanso'
+                          ? '· descanso'
+                          : '· pendiente'}
                 </p>
                 {lastEvent ? (
                   <p className="text-xs text-[var(--text-muted)] truncate">
@@ -813,33 +785,18 @@ export function TodayClient({ data }: { data: TodayData }) {
             </Chip>
           </div>
 
-          {lastEvent && lastEventTarget && lastEvent.ref_id ? (
+          {lastEvent ? (
             <ReactionBar
-              targetType={lastEventTarget}
-              targetId={lastEvent.ref_id}
+              key={lastEvent.id}
+              eventId={lastEvent.id}
               myUserId={data.profile.id}
-              initialReactions={data.partnerSummary.lastEventReactions}
+              partnerName={data.partnerSummary.profile.displayName}
+              reactions={lastEvent.reactions}
               options={reactionsConfig}
             />
           ) : null}
 
-          <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-            {data.partnerSummary.food.locked ? (
-              <PrivacyLock label="Privado" />
-            ) : data.partnerSummary.food.data ? (
-              <span className="rounded-full bg-[var(--surface-2)] px-2.5 py-1">
-                Comida: {data.partnerSummary.food.data.preset}
-              </span>
-            ) : null}
-
-            {data.partnerSummary.healthNote.locked ? (
-              <PrivacyLock label="Privado" />
-            ) : data.partnerSummary.healthNote.data ? (
-              <span className="rounded-full bg-[var(--surface-2)] px-2.5 py-1">
-                {data.partnerSummary.healthNote.data}
-              </span>
-            ) : null}
-          </div>
+          <PartnerDataRows data={data.partnerSummary} unit={unit} />
         </section>
       ) : null}
     </main>

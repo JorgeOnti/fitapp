@@ -3,18 +3,13 @@ import { z } from 'zod';
 import { ACHIEVEMENT_META, evaluateAchievements } from '@/domain/achievements';
 import { localDate, localTimeHHMM } from '@/domain/dates';
 import { goalProgress, type GoalActivityRecord, type GoalProgressResult } from '@/domain/goals';
-import {
-  bestIndividualStreak,
-  dayStatus,
-  individualStreak,
-  sharedStreak,
-  type DayStatus,
-} from '@/domain/streaks';
+import { streakTotals, type DayStatus } from '@/domain/streaks';
 import type { Tables } from '@/types/database';
 import { requireUser, type AuthenticatedContext } from '../auth';
 import { memoizeOnContext, type ServerContext } from '../context';
 import { sendToUser } from '../push';
 import { fail, ok, type ActionResult } from '../types';
+import { buildMemberDayMap } from './day-status';
 import { insertFeedEvent, loadSportsCatalogRows } from './helpers';
 
 const createGoalSchema = z.object({
@@ -40,17 +35,22 @@ export async function recordDailyVisit(
   ctx: ServerContext,
   userId: string,
   today: string
-): Promise<void> {
-  await memoizeOnContext(ctx, `visit:${userId}:${today}`, async () => {
+): Promise<boolean> {
+  return memoizeOnContext(ctx, `visit:${userId}:${today}`, async () => {
     try {
-      await ctx.supabase
+      const { error } = await ctx.supabase
         .from('daily_visits')
         .upsert({ user_id: userId, date: today }, { onConflict: 'user_id,date', ignoreDuplicates: true });
+      return !error;
     } catch {
-      // Ignore transient visit recording failures so Home never fails.
+      return false;
     }
-    return true;
   });
+}
+
+export async function loadVisitedStreakSummary(ctx: ServerContext, auth: AuthenticatedContext, today: string) {
+  const saved = await recordDailyVisit(ctx, auth.userId, today);
+  return loadSharedStreakSummary(ctx, auth, today, saved ? { visitedTodayUserId: auth.userId } : undefined);
 }
 
 export async function loadSharedStreakSummary(
@@ -79,15 +79,16 @@ export async function loadSharedStreakSummary(
     `streaks:${auth.userId}:${today}:${options?.visitedTodayUserId ?? ''}`,
     async () => {
     const memberIds = auth.partner ? [auth.userId, auth.partner.id] : [auth.userId];
-    const [planDaysRes, sessRes, setsRes, sportLogsRes, sportsRows, cardioRes, wildRes, propRes, visitsRes] =
+    const [planDaysRes, sessRes, sportLogsRes, sportsRows, cardioRes, wildRes, propRes, visitsRes] =
       await Promise.all([
         ctx.supabase.from('plan_days').select('user_id, date, kind').in('user_id', memberIds).lte('date', today),
         ctx.supabase
           .from('workout_sessions')
-          .select('id, user_id, date, status, active_minutes, started_at')
+          .select('id, user_id, date, active_minutes, started_at, sets(is_warmup)')
           .in('user_id', memberIds)
-          .in('status', ['completed', 'auto_closed']),
-        ctx.supabase.from('sets').select('session_id').in('user_id', memberIds).eq('is_warmup', false),
+          .in('status', ['completed', 'auto_closed'])
+          .eq('sets.is_warmup', false)
+          .limit(1, { referencedTable: 'sets' }),
         ctx.supabase.from('sport_logs').select('user_id, date, sport_id, minutes').in('user_id', memberIds),
         loadSportsCatalogRows(ctx),
         ctx.supabase.from('cardio_logs').select('user_id, date, minutes, distance_km').in('user_id', memberIds),
@@ -104,84 +105,20 @@ export async function loadSharedStreakSummary(
           .lte('date', today),
       ]);
 
-    const sportCat = new Map(sportsRows.map((s) => [s.id, s.category]));
-    const workSetsBySession = new Map<string, number>();
-    for (const s of setsRes.data ?? []) {
-      workSetsBySession.set(s.session_id, (workSetsBySession.get(s.session_id) ?? 0) + 1);
-    }
-
-    function buildDays(uid: string): { date: string; status: DayStatus }[] {
-      const planDays = (planDaysRes.data ?? []).filter((d) => d.user_id === uid);
-      const allDates = new Set<string>(planDays.map((d) => d.date));
-      const planByDate = new Map(planDays.map((d) => [d.date, d.kind]));
-
-      const workSetsByDate = new Map<string, number>();
-      for (const s of sessRes.data ?? []) {
-        if (s.user_id !== uid) continue;
-        allDates.add(s.date);
-        workSetsByDate.set(
-          s.date,
-          (workSetsByDate.get(s.date) ?? 0) + (workSetsBySession.get(s.id) ?? 0)
-        );
-      }
-
-      const sportMaxByDate = new Map<string, number>();
-      const cardioSumByDate = new Map<string, number>();
-      for (const sl of sportLogsRes.data ?? []) {
-        if (sl.user_id !== uid) continue;
-        allDates.add(sl.date);
-        if (sportCat.get(sl.sport_id) === 'cardio') {
-          cardioSumByDate.set(sl.date, (cardioSumByDate.get(sl.date) ?? 0) + sl.minutes);
-        } else {
-          sportMaxByDate.set(sl.date, Math.max(sportMaxByDate.get(sl.date) ?? 0, sl.minutes));
-        }
-      }
-
-      for (const cl of cardioRes.data ?? []) {
-        if (cl.user_id !== uid) continue;
-        allDates.add(cl.date);
-        cardioSumByDate.set(cl.date, (cardioSumByDate.get(cl.date) ?? 0) + cl.minutes);
-      }
-
-      const wildcardDates = new Set(
-        (wildRes.data ?? []).filter((w) => w.user_id === uid).map((w) => w.date)
-      );
-      for (const wd of wildcardDates) allDates.add(wd);
-
-      const visitedDates = new Set(
-        (visitsRes?.data ?? []).filter((v) => v.user_id === uid).map((v) => v.date)
-      );
-      if (options?.visitedTodayUserId === uid) {
-        visitedDates.add(today);
-      }
-      for (const vd of visitedDates) allDates.add(vd);
-
-      return Array.from(allDates)
-        .filter((d) => d <= today)
-        .sort()
-        .map((date) => {
-          const kind = planByDate.get(date);
-          const status = dayStatus(
-            {
-              date,
-              hasPlan: kind !== undefined,
-              plannedActive: kind === 'fuerza' || kind === 'deporte',
-              completedStrengthWorkSets: workSetsByDate.get(date) ?? 0,
-              sportMinutesMax: sportMaxByDate.get(date) ?? 0,
-              totalCardioMinutes: cardioSumByDate.get(date) ?? 0,
-              hasWildcard: wildcardDates.has(date),
-              visited: visitedDates.has(date),
-            },
-            today
-          );
-          return { date, status };
-        });
-    }
-
-    const myDays = buildDays(auth.userId);
-    const partnerDays = auth.partner ? buildDays(auth.partner.id) : [];
-    const myDayMap = new Map(myDays.map((d) => [d.date, d.status]));
-    const partnerDayMap = new Map(partnerDays.map((d) => [d.date, d.status]));
+    const rows = {
+      planDays: planDaysRes.data ?? [],
+      sessions: sessRes.data ?? [],
+      sportLogs: sportLogsRes.data ?? [],
+      sportCategories: new Map(sportsRows.map((s) => [s.id, s.category])),
+      cardioLogs: cardioRes.data ?? [],
+      wildcards: wildRes.data ?? [],
+      visits: visitsRes.data ?? [],
+      visitedTodayUserId: options?.visitedTodayUserId,
+    };
+    const myDayMap = buildMemberDayMap(auth.userId, today, rows);
+    const partnerDayMap = auth.partner ? buildMemberDayMap(auth.partner.id, today, rows) : new Map<string, DayStatus>();
+    const isActiveDay = (row: { user_id: string; date: string }) =>
+      (row.user_id === auth.userId ? myDayMap : partnerDayMap).get(row.date) === 'activo';
 
     let togetherDays = 0;
     for (const [date, status] of myDayMap) {
@@ -213,7 +150,7 @@ export async function loadSharedStreakSummary(
         kind: 'strength',
         minutes: s.active_minutes ?? 0,
         distanceKm: 0,
-        isActiveDay: true,
+        isActiveDay: isActiveDay(s),
         isSharedDayAccepted: acceptedDates.has(s.date),
       });
     }
@@ -224,7 +161,7 @@ export async function loadSharedStreakSummary(
         kind: 'sport',
         minutes: sl.minutes,
         distanceKm: 0,
-        isActiveDay: sl.minutes >= 15,
+        isActiveDay: isActiveDay(sl),
         isSharedDayAccepted: acceptedDates.has(sl.date),
       });
     }
@@ -235,7 +172,7 @@ export async function loadSharedStreakSummary(
         kind: 'cardio',
         minutes: cl.minutes,
         distanceKm: cl.distance_km !== null ? Number(cl.distance_km) : 0,
-        isActiveDay: cl.minutes >= 15,
+        isActiveDay: isActiveDay(cl),
         isSharedDayAccepted: acceptedDates.has(cl.date),
       });
     }
@@ -243,14 +180,16 @@ export async function loadSharedStreakSummary(
     const myWildcards = (wildRes.data ?? []).filter((w) => w.user_id === auth.userId);
     const myWildcardDates = myWildcards.map((w) => w.date);
 
-    const sharedCurrent = auth.partner ? sharedStreak(myDays, partnerDays, today) : individualStreak(myDays, today);
+    const mine = streakTotals(myDayMap, today);
+    const partner = streakTotals(partnerDayMap, today);
+    const shared = streakTotals(myDayMap, today, partnerDayMap);
     return {
-      myCurrent: individualStreak(myDays, today),
-      myBest: bestIndividualStreak(myDays),
-      partnerCurrent: individualStreak(partnerDays, today),
-      partnerBest: bestIndividualStreak(partnerDays),
-      sharedCurrent,
-      sharedBest: sharedCurrent,
+      myCurrent: mine.current,
+      myBest: mine.best,
+      partnerCurrent: partner.current,
+      partnerBest: partner.best,
+      sharedCurrent: shared.current,
+      sharedBest: shared.best,
       togetherDays,
       togetherSessions,
       myDayMap,
@@ -271,6 +210,8 @@ export async function evaluateGoalsAndAchievements(
   newlyEarnedAchievements: string[];
   myStreak: number;
   sharedStreak: number;
+  myDayMap: Map<string, DayStatus>;
+  myWildcardDates: string[];
 }> {
   const today = localDate(ctx.now(), auth.couple.timezone);
   const partnerId = auth.partner?.id ?? auth.userId;
@@ -377,6 +318,8 @@ export async function evaluateGoalsAndAchievements(
     newlyEarnedAchievements,
     myStreak: streakInfo.myCurrent,
     sharedStreak: streakInfo.sharedCurrent,
+    myDayMap: streakInfo.myDayMap,
+    myWildcardDates: streakInfo.myWildcardDates,
   };
 }
 

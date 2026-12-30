@@ -208,7 +208,7 @@ export function WorkoutSummaryClient({
               ) : null}
             </div>
             <p className="text-xs text-[var(--text-muted)] tabular-nums">
-              {doneData.myStreak} {doneData.myStreak === 1 ? 'día activo seguido' : 'días activos seguidos'}
+              {doneData.myStreak} {doneData.myStreak === 1 ? 'día de racha' : 'días de racha'}
             </p>
           </section>
 

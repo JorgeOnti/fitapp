@@ -133,8 +133,8 @@
 | Ghost text | Texto gris dentro del campo con el peso/reps de la última vez. |
 | PR | Récord personal (peso, 1RM estimado, volumen, reps o tiempo). |
 | e1RM | 1RM estimado con fórmula de Epley. |
-| Día activo | Día con actividad que cuenta para racha (sección 12). |
-| Comodín | "Día off" que protege la racha en un día planificado sin actividad. |
+| Día activo | Fecha con actividad suficiente según la sección 12.1. Cuenta una vez, aunque haya varios entrenos. |
+| Comodín | Día libre que suma a la racha en una fecha de fuerza o deporte, sin sumar un día activo. |
 | Día juntos 💞 | Día en que ambos tienen sesión de fuerza planificada y aceptada como compartida. |
 | Empujón 👊 | Notificación de ánimo predefinida enviada con 1 toque a la pareja. |
 
@@ -322,7 +322,8 @@ Tocar un ejercicio abre steppers: series (−/＋), reps mín–máx (−/＋), 
 ```
 ┌──────────────────────────────────────┐
 │ (Semana) (Mes) (Año)                  │
-│ Días activos 4/5 · 210 min · 1.480 kcal│
+│ 4 días activos · 5 planificados       │
+│ 210 min · 1.480 kcal                  │
 │ ▇▇▇ Pesas  ▇▇ Cardio  ▇ Deportes      │  ← barras apiladas 8 semanas
 │ 🔥 Racha 12 · 💞 Racha juntos 9 · 🛋️ 1/2│
 │ [Fuerza ›] [Calendario ›] [Balance ›] │
@@ -450,7 +451,7 @@ flowchart TD
 ### 6.9 Usar comodín
 1. Desde la tarjeta de Hoy (🛋️ Off) o ＋ → "Usar comodín".
 2. Elegir día: `Hoy` o `Ayer` (solo días planificados sin actividad).
-3. Se aplica al instante con toast "Día off 🛋️ · Quedan 1/2 · Deshacer". Aparece en el feed ("Sofi se tomó un día off 🛋️").
+3. Al guardarlo, la racha personal incluye la fecha de inmediato. Se muestran el saldo y la opción de deshacer. Aparece en el feed sin enviar una notificación.
 
 ### 6.10 Día juntos
 1. Al generarse/actualizarse cualquiera de los dos planes se recalcula la sugerencia (sección 7.10).
@@ -723,6 +724,8 @@ Cada ejercicio incluye en la app: nombre, 2–3 claves técnicas cortas (texto f
 - Redondeo al mostrar: kg a 0.5; lb a 1. Si el valor capturado y la unidad de visualización coinciden, se muestra el valor capturado exacto (sin errores de ida y vuelta).
 - Steppers: ±2.5 kg o ±5 lb por defecto (o el incremento del ejercicio).
 - Cada usuario ve los pesos de su pareja convertidos a **su propia** unidad.
+- En ejercicios unilaterales, la cantidad es **por pierna**, **por brazo** o **por lado**. Para `3 × 10 por pierna`, haz 10 con cada pierna y marca una sola serie con 10, no 20. Repite hasta completar las 3 series. No se duplican series, volumen ni récords.
+- En la plancha lateral el cronómetro guía dos intervalos con una pausa para cambiar de lado. Solo al terminar el segundo guarda una serie e inicia el descanso. Si haces 30 s y 24 s, registra 24 s por lado, el tiempo que mantuviste en ambos.
 
 ### 9.2 Ghost text
 - Para la serie *i* del ejercicio *E*: valores de la serie *i* de trabajo de la **última sesión completada** en la que se hizo *E*. Si esa sesión tuvo menos series, se usa su última serie.
@@ -871,33 +874,33 @@ Se calcula al consultar (no requiere tareas programadas), con la zona horaria de
 
 | Estado | Condición | Efecto en racha |
 |---|---|---|
-| **activo** | Sesión de fuerza terminada (≥ 1 serie de trabajo) **o** check-in deportivo ≥ 15 min **o** cardio total del día ≥ 15 min | +1 |
-| **comodín** | Día planificado sin actividad, cubierto con comodín | neutro (no suma, no rompe) |
-| **descanso** | Día no planificado (ni fuerza ni deporte) sin actividad | neutro |
+| **activo** | Sesión de fuerza cerrada con ≥ 1 serie de trabajo, un registro deportivo ≥ 15 min o cardio acumulado en la fecha ≥ 15 min | +1 |
+| **comodín** | Día de fuerza o deporte cubierto con un comodín | +1 al usarlo |
+| **descanso visitado** | El plan indica descanso y la persona abre la app ese día | +1 al entrar |
+| **descanso** | Descanso sin visita o fecha sin plan, sin actividad suficiente | neutro |
 | **pendiente** | Hoy, planificado, aún sin actividad | neutro (todavía no rompe) |
 | **fallado** | Día planificado ya terminado, sin actividad y sin comodín | rompe la racha |
 
-- Actividad en un día no planificado cuenta como **activo** (bonus).
+- La actividad suficiente cuenta incluso fuera del plan. Se suman los minutos de cardio en bloques, registros sueltos y deportes de categoría cardio. En los demás deportes se exige un registro de al menos 15 minutos, no la suma de varios cortos.
 - "Planificado" = el plan vigente de ese día tenía sesión de fuerza o deporte. Mover una sesión antes de que llegue el día cambia lo planificado (no consume comodín).
-- Semanas sin encuesta usan el plan auto-generado (6.3 punto 5); antes de la primera encuesta del usuario, todos los días son neutros.
+- Un plan autogenerado también cuenta (6.3 punto 5). Si no hay plan, abrir la app no equivale a visitar un descanso programado.
 
 ### 12.2 Racha individual
-Recorriendo hacia atrás desde hoy: se cuentan los días **activo**, se saltan los neutros, y se detiene en el primer **fallado**. Se guarda también la **mejor racha** histórica.
+Cada fecha suma como máximo una vez: por actividad, comodín o descanso visitado. Cualquiera puede iniciar la racha desde cero. Los días neutros no suman ni rompen la racha; un día fallado la reinicia. La mejor racha es el máximo histórico, aunque la actual sea menor.
 
 ### 12.3 Racha compartida 💞
-Por cada día, hacia atrás desde hoy:
-- Si **alguno** de los dos tiene **fallado** → se detiene.
-- Si **alguno** sigue **pendiente** hoy (tiene plan y aún no entrena) → espera (se salta hasta que cumpla o use comodín).
-- Si **al menos uno** está **activo** (y el otro no está fallado ni pendiente) → +1.
-- Si ambos son neutros → se salta.
+Suma una vez cuando **ambos** han sumado en su racha personal para la **misma fecha**. Pueden cumplir de formas distintas. Si alguien sigue pendiente o no ha visitado su descanso, la compartida espera. Un día fallado por cualquiera la reinicia.
+
+- Si usas un comodín y a tu pareja le toca entrenar, tu racha sube de inmediato. La compartida sube cuando tu pareja entrena o usa su comodín.
+- Si ambos descansan, al entrar la primera persona solo sube su racha. Al entrar la segunda suben la suya y la compartida. Abrir la app otra vez no suma más.
 
 Estadísticas adicionales: **días juntos** (ambos activos el mismo día) y **sesiones juntos** (7.11).
 
 ### 12.4 Comodines
 - **2 comodines por mes calendario** por usuario (configurable 0–4 a nivel pareja, igual para ambos). No se acumulan; se reinician el día 1.
 - Se pueden usar en un día **planificado** sin actividad: **hoy** o **ayer** (ventana hasta las 23:59 del día siguiente).
-- No se puede usar en un día ya activo ni en un día de descanso. Si después de usarlo el usuario registra actividad ese día, el comodín se **devuelve** automáticamente.
-- Uso visible en el feed de la pareja (sin push).
+- No se puede usar en un día ya activo ni en un descanso. Si la fecha pasa a ser activa (p. ej., 10 min de bici y luego 5 min de deporte de categoría cardio), se **devuelve** el comodín. La racha sigue contando esa fecha una sola vez y ahora suma un día activo.
+- Tanto al devolverlo como al deshacerlo se retira la publicación del comodín.
 
 ### 12.5 Logros de racha
 Medallas al alcanzar 7, 30, 100 y 365 (individual y compartida).
@@ -923,7 +926,7 @@ Medallas al alcanzar 7, 30, 100 y 365 (individual y compartida).
 
 ### 13.3 Reglas
 1. Lo privado **no se envía al dispositivo de la pareja** en ninguna forma: ni valores, ni agregados, ni conteos. La protección debe aplicarse en el servidor/base de datos (la Fase 2 la implementa con RLS); ocultarlo solo en la interfaz no es aceptable.
-2. La pareja ve únicamente un marcador "🔒 Privado" en la sección correspondiente (no ve si hay o no registros).
+2. Cada persona decide qué comparte. Si el permiso está desactivado, la pareja solo ve "🔒 Privado", sin saber si hay registros. Si está activado, ve el valor o "Sin registro". Hoy muestra el check-in diario; Pareja añade el último peso, medidas, meta calórica y molestias de la semana según los permisos.
 3. Cambiar un switch es **retroactivo**: compartir expone también el historial; volver a privado lo oculta todo de nuevo, al instante.
 4. Las **metas en equipo solo pueden usar métricas siempre compartidas** (14.6), para que ninguna meta filtre datos privados.
 5. Las molestias de la encuesta, si son privadas, siguen afectando al plan del dueño (el plan es visible, pero sin indicar la causa: la pareja ve los ejercicios, no la etiqueta "por molestia de rodillas").
@@ -942,9 +945,9 @@ Cada usuario tiene color de acento y avatar emoji. La interfaz se tiñe con el c
 
 ### 14.2 Reacciones personalizadas
 - Cada usuario configura **6 reacciones** (emoji + etiqueta opcional de hasta 12 caracteres). Por defecto: 🔥 💪 😍 👏 🫶 🐐.
-- Se reacciona con 1 toque a: sesiones, deportes, cardio, PRs, fotos y metas de la pareja.
-- Cada emoji se puede poner una vez por elemento (tocar de nuevo lo quita).
-- Notificación push "Sofi reaccionó 🔥 a tu Torso A" (agrupadas: máximo 1 push cada 10 min por elemento).
+- Cada persona puede tener **una reacción por publicación**, propia o de su pareja. Tocar otro emoji sustituye el anterior; repetirlo elimina la reacción propia.
+- Ambos ven quién reaccionó y con qué emoji, aunque tengan menús distintos. Dos publicaciones sobre la misma meta tienen reacciones independientes.
+- Solo se notifica al autor cuando su pareja añade o cambia una reacción (máximo 1 push por publicación cada 10 min). Reaccionar a una publicación propia o quitar una reacción no envía push.
 
 ### 14.3 Mensajes motivacionales dinámicos
 En la cabecera de Hoy se muestra un mensaje según el **contexto** actual:
@@ -1011,9 +1014,10 @@ Lista cronológica en Pareja con: sesiones terminadas (nombre, duración, kcal, 
 ## 15. Estadísticas
 
 ### 15.1 Resumen (`/progreso`)
-- Selector Semana / Mes / Año.
-- Días activos vs. planificados, minutos activos, kcal quemadas.
-- Barras apiladas de las últimas 8 semanas (o 12 meses) por categoría: **Pesas / Cardio / Deportes y clases** — minutos y kcal (toggle).
+- Semana / Mes / Año muestran los últimos **7 / 30 / 365 días**, incluido hoy. Se indican las fechas exactas.
+- **Días activos**: fechas distintas que cumplen la regla de 12.1. Ni un comodín ni una visita en descanso cuentan como actividad. Los minutos y las kcal sí incluyen registros cortos aunque no alcancen el umbral de día activo.
+- **Planificados**: fechas con fuerza o deporte previstos dentro del mismo intervalo. No es una meta ni el denominador de una fracción: puedes entrenar fuera del plan y tener más días activos que planificados.
+- Barras apiladas de las últimas 8 semanas por categoría: **Pesas / Cardio / Deportes y clases**.
 - Racha individual actual y mejor, racha compartida, comodines restantes del mes.
 - Comparativa con la pareja (solo métricas compartidas): días activos y minutos de la semana.
 

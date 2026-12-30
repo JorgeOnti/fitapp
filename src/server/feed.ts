@@ -1,8 +1,12 @@
 import 'server-only';
 import { z } from 'zod';
-import type { Database, Json } from '@/types/database';
+import type { Database, Json, Tables } from '@/types/database';
 
 type FeedType = Database['public']['Enums']['feed_type'];
+
+export interface FeedPost extends Tables<'feed_events'> {
+  reactions: Pick<Tables<'reactions'>, 'user_id' | 'emoji'>[];
+}
 
 export const FORBIDDEN_PRIVATE_KEYS = new Set<string>([
   'weight_kg',

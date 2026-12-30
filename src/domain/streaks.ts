@@ -23,78 +23,56 @@ export function isDayActive(input: DayStreakInput): boolean {
 
 export function dayStatus(input: DayStreakInput, today: string): DayStatus {
   if (isDayActive(input)) return 'activo';
-  if (!input.hasPlan || !input.plannedActive) {
-    return input.visited ? 'descanso_visitado' : 'descanso';
-  }
   if (input.hasWildcard) return 'comodin';
+  if (!input.hasPlan) return 'descanso';
+  if (!input.plannedActive) return input.visited ? 'descanso_visitado' : 'descanso';
   if (input.date >= today) return 'pendiente';
   return 'fallado';
 }
 
-export function individualStreak(days: readonly { date: string; status: DayStatus }[], today: string): number {
-  const sorted = [...days].filter((d) => d.date <= today).sort((a, b) => a.date.localeCompare(b.date));
-  let streak = 0;
-  for (const day of sorted) {
-    if (day.status === 'fallado') {
-      streak = 0;
-    } else if (day.status === 'activo') {
-      streak += 1;
-    } else if (day.status === 'descanso_visitado' && streak > 0) {
-      streak += 1;
-    }
-  }
-  return streak;
+type StreakDay = { date: string; status: DayStatus };
+
+function byDate(days: readonly StreakDay[]) {
+  return new Map(days.map((day) => [day.date, day.status]));
 }
 
-export function bestIndividualStreak(days: readonly { date: string; status: DayStatus }[]): number {
-  const sorted = [...days].sort((a, b) => a.date.localeCompare(b.date));
-  let best = 0;
+function earnsDay(status: DayStatus | undefined): boolean {
+  return status === 'activo' || status === 'comodin' || status === 'descanso_visitado';
+}
+
+export function streakTotals(
+  days: ReadonlyMap<string, DayStatus>,
+  today?: string,
+  partnerDays?: ReadonlyMap<string, DayStatus>
+) {
+  const dates = new Set(days.keys());
+  if (partnerDays) for (const date of partnerDays.keys()) dates.add(date);
   let current = 0;
-  for (const day of sorted) {
-    if (day.status === 'fallado') {
+  let best = 0;
+  for (const date of [...dates].sort()) {
+    if (today && date > today) break;
+    const mine = days.get(date);
+    const theirs = partnerDays?.get(date);
+    if (mine === 'fallado' || theirs === 'fallado') {
       current = 0;
-    } else if (day.status === 'activo') {
+    } else if (earnsDay(mine) && (!partnerDays || earnsDay(theirs))) {
       current += 1;
-      if (current > best) best = current;
-    } else if (day.status === 'descanso_visitado' && current > 0) {
-      current += 1;
-      if (current > best) best = current;
+      best = Math.max(best, current);
     }
   }
-  return best;
+  return { current, best };
 }
 
-export function sharedStreak(
-  daysA: readonly { date: string; status: DayStatus }[],
-  daysB: readonly { date: string; status: DayStatus }[],
-  today: string
-): number {
-  const mapA = new Map(daysA.map((d) => [d.date, d.status]));
-  const mapB = new Map(daysB.map((d) => [d.date, d.status]));
-  const allDates = Array.from(new Set([...mapA.keys(), ...mapB.keys()]))
-    .filter((d) => d <= today)
-    .sort((a, b) => a.localeCompare(b));
+export function individualStreak(days: readonly StreakDay[], today: string): number {
+  return streakTotals(byDate(days), today).current;
+}
 
-  let streak = 0;
-  for (const date of allDates) {
-    const statusA = mapA.get(date) ?? 'descanso';
-    const statusB = mapB.get(date) ?? 'descanso';
-    if (statusA === 'fallado' || statusB === 'fallado') {
-      streak = 0;
-    } else if (statusA === 'pendiente' || statusB === 'pendiente') {
-      continue;
-    } else if (statusA === 'activo' || statusB === 'activo') {
-      streak += 1;
-    } else if (
-      streak > 0 &&
-      ((statusA === 'descanso_visitado' && statusB === 'descanso_visitado') ||
-        (statusA === 'descanso_visitado' && statusB === 'comodin') ||
-        (statusA === 'comodin' && statusB === 'descanso_visitado'))
-    ) {
-      streak += 1;
-    }
-  }
-  return streak;
+export function bestIndividualStreak(days: readonly StreakDay[]): number {
+  return streakTotals(byDate(days)).best;
+}
+
+export function sharedStreak(daysA: readonly StreakDay[], daysB: readonly StreakDay[], today: string): number {
+  return streakTotals(byDate(daysA), today, byDate(daysB)).current;
 }
 
 export function wildcardsRemaining(

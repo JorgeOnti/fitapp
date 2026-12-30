@@ -30,6 +30,7 @@ export default async function ProfileSettingsPage() {
       }}
       partnerColor={partner?.accent_color ?? null}
       initialKcalGoal={nutr?.kcal_goal ?? null}
+      shareFood={authRes.data.privacy.share_food}
     />
   );
 }

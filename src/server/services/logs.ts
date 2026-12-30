@@ -1,10 +1,11 @@
 import 'server-only';
 import { z } from 'zod';
 import { kcal, metCardio, metSport, roundKcal } from '@/domain/calories';
-import { requireUser } from '../auth';
+import { requireUser, type AuthenticatedContext } from '../auth';
 import type { ServerContext } from '../context';
 import { sendToUser } from '../push';
 import { fail, ok, type ActionResult } from '../types';
+import { removeWildcardForDate } from './checkin-body-wildcard';
 import { evaluateGoalsAndAchievements } from './goals';
 import { insertFeedEvent, loadOwnBodyWeightKg, mapSportRow } from './helpers';
 
@@ -27,6 +28,16 @@ const logCardioSchema = z.object({
   distanceKm: z.number().positive().max(500).nullable().optional(),
   note: z.string().max(500).nullable().optional(),
 });
+
+async function afterLog(ctx: ServerContext, auth: AuthenticatedContext, date: string) {
+  const { myDayMap, myWildcardDates } = await evaluateGoalsAndAchievements(ctx, auth);
+  if (myDayMap.get(date) === 'activo' && myWildcardDates.includes(date)) {
+    await removeWildcardForDate(ctx, auth.userId, date);
+  }
+  ctx.revalidate('/');
+  ctx.revalidate('/progreso');
+  ctx.revalidate('/pareja');
+}
 
 export async function logSportService(
   ctx: ServerContext,
@@ -63,24 +74,14 @@ export async function logSportService(
     .single();
   if (error || !data) return fail('INTERNAL', 'No pudimos guardar el registro.');
 
-  // Si alcanza umbral activo (>= 15 min), devolver comodín automáticamente y emitir evento en paralelo.
-  await Promise.all([
-    parsed.data.minutes >= 15
-      ? ctx.supabase
-          .from('wildcards')
-          .delete()
-          .eq('user_id', auth.data.userId)
-          .eq('date', parsed.data.date)
-      : Promise.resolve(),
-    insertFeedEvent(ctx, auth.data.couple.id, auth.data.userId, 'sport_logged', data.id, {
-      sport_id: sport.id,
-      sport_name: sport.name,
-      sport_emoji: sport.emoji,
-      minutes: parsed.data.minutes,
-      effort: parsed.data.effort,
-      kcal: rawKcal !== null ? roundKcal(rawKcal) : null,
-    }),
-  ]);
+  await insertFeedEvent(ctx, auth.data.couple.id, auth.data.userId, 'sport_logged', data.id, {
+    sport_id: sport.id,
+    sport_name: sport.name,
+    sport_emoji: sport.emoji,
+    minutes: parsed.data.minutes,
+    effort: parsed.data.effort,
+    kcal: rawKcal !== null ? roundKcal(rawKcal) : null,
+  });
 
   if (parsed.data.minutes >= 15 && auth.data.partner) {
     const partnerId = auth.data.partner.id;
@@ -100,10 +101,7 @@ export async function logSportService(
     });
   }
 
-  await evaluateGoalsAndAchievements(ctx, auth.data);
-  ctx.revalidate('/');
-  ctx.revalidate('/progreso');
-  ctx.revalidate('/pareja');
+  await afterLog(ctx, auth.data, parsed.data.date);
   return ok({ id: data.id, kcal: rawKcal !== null ? roundKcal(rawKcal) : null });
 }
 
@@ -156,21 +154,6 @@ export async function logCardioService(
     .single();
   if (error || !data) return fail('INTERNAL', 'No pudimos guardar el cardio.');
 
-  // Comprobar suma total de cardio del día para devolver comodín si >= 15 min.
-  const { data: allCardioToday } = await ctx.supabase
-    .from('cardio_logs')
-    .select('minutes')
-    .eq('user_id', auth.data.userId)
-    .eq('date', parsed.data.date);
-  const totalCardioMin = (allCardioToday ?? []).reduce((s, r) => s + r.minutes, 0);
-  if (totalCardioMin >= 15) {
-    await ctx.supabase
-      .from('wildcards')
-      .delete()
-      .eq('user_id', auth.data.userId)
-      .eq('date', parsed.data.date);
-  }
-
   // El cardio hecho dentro de un entreno se reporta junto con la sesión (sin feed/push aparte).
   const standalone = !parsed.data.sessionId;
   if (standalone) {
@@ -201,10 +184,7 @@ export async function logCardioService(
     });
   }
 
-  await evaluateGoalsAndAchievements(ctx, auth.data);
-  ctx.revalidate('/');
-  ctx.revalidate('/progreso');
-  ctx.revalidate('/pareja');
+  await afterLog(ctx, auth.data, parsed.data.date);
   return ok({ id: data.id, kcal: rawKcal !== null ? roundKcal(rawKcal) : null });
 }
 

@@ -3,6 +3,7 @@
 import { ChevronLeft, ChevronRight, Lock, Pencil } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { describePains } from '@/components/couple/PartnerDataRows';
 import { Chip } from '@/components/ui/Chip';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { PrivacyLock } from '@/components/ui/PrivacyLock';
@@ -104,10 +105,12 @@ export function PlanViewClient({
         </div>
       ) : null}
 
-      {!planView.isOwnPlan && planView.pains.locked ? (
-        <div className="flex items-center justify-between text-xs text-[var(--text-muted)] px-1">
+      {!planView.isOwnPlan ? (
+        <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-muted)] px-1">
           <span>Molestias declaradas</span>
-          <PrivacyLock label="Privado" />
+          {planView.pains.locked ? <PrivacyLock /> : (
+            <span className="text-right">{describePains(planView.pains.data)}</span>
+          )}
         </div>
       ) : null}
 

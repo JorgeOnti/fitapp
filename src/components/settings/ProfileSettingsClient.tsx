@@ -26,6 +26,7 @@ export function ProfileSettingsClient({
   initial,
   partnerColor,
   initialKcalGoal,
+  shareFood,
 }: {
   coupleId: string;
   userId: string;
@@ -42,6 +43,7 @@ export function ProfileSettingsClient({
   };
   partnerColor: Accent | null;
   initialKcalGoal: number | null;
+  shareFood: boolean;
 }) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -237,7 +239,7 @@ export function ProfileSettingsClient({
           <Stepper value={waterGoalMl} min={1000} max={4000} step={250} suffix="ml" label="Meta de agua" onChange={setWaterGoalMl} />
         </div>
         <Chip selected={useKcalGoal} onClick={() => setUseKcalGoal((v) => !v)}>
-          Usar meta calórica (privada)
+          Usar meta calórica ({shareFood ? 'compartida' : 'privada'})
         </Chip>
         {useKcalGoal ? (
           <div className="flex items-center justify-between">

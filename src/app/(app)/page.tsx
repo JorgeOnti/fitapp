@@ -6,5 +6,5 @@ export default async function HomePage() {
   const data = await getToday();
   if (!data) redirect('/login');
   if (!data.profile.onboarded_at) redirect('/onboarding');
-  return <TodayClient data={data} />;
+  return <TodayClient key={data.today} data={data} />;
 }

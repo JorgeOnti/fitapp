@@ -1107,10 +1107,11 @@ export type Database = {
           couple_id: string
           created_at: string
           emoji: string
+          event_id: string | null
           id: string
-          target_id: string
+          target_id: string | null
           target_owner: string
-          target_type: Database["public"]["Enums"]["reaction_target"]
+          target_type: Database["public"]["Enums"]["reaction_target"] | null
           user_id: string
         }
         ComputedFields: never
@@ -1118,20 +1119,22 @@ export type Database = {
           couple_id: string
           created_at?: string
           emoji: string
+          event_id?: string | null
           id?: string
-          target_id: string
+          target_id?: string | null
           target_owner: string
-          target_type: Database["public"]["Enums"]["reaction_target"]
+          target_type?: Database["public"]["Enums"]["reaction_target"] | null
           user_id: string
         }
         Update: {
           couple_id?: string
           created_at?: string
           emoji?: string
+          event_id?: string | null
           id?: string
-          target_id?: string
+          target_id?: string | null
           target_owner?: string
-          target_type?: Database["public"]["Enums"]["reaction_target"]
+          target_type?: Database["public"]["Enums"]["reaction_target"] | null
           user_id?: string
         }
         Relationships: [
@@ -1140,6 +1143,13 @@ export type Database = {
             columns: ["couple_id"]
             isOneToOne: false
             referencedRelation: "couples"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reactions_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "feed_events"
             referencedColumns: ["id"]
           },
           {
@@ -1789,6 +1799,10 @@ export type Database = {
     }
     Functions: {
       save_week_plan: { Args: { p: Json }; Returns: string }
+      toggle_feed_reaction: {
+        Args: { p_emoji: string; p_event_id: string }
+        Returns: { active: boolean; owner_id: string }[]
+      }
     }
     Enums: {
       accent_color: "coral" | "ambar" | "menta" | "cielo" | "lavanda" | "rosa"

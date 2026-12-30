@@ -7,8 +7,9 @@ import type { ServerContext } from '../context';
 import { sendToUser } from '../push';
 import { fail, ok, type ActionResult } from '../types';
 
-type ReactionTarget = Database['public']['Enums']['reaction_target'];
 type MessageContext = Database['public']['Enums']['message_context'];
+
+const reactionSchema = z.object({ eventId: z.string().uuid(), emoji: z.string().trim().min(1).max(16) });
 
 const messageSchema = z.object({
   id: z.string().uuid().optional(),
@@ -29,71 +30,39 @@ const messageSchema = z.object({
 
 export async function toggleReactionService(
   ctx: ServerContext,
-  input: { targetType: ReactionTarget; targetId: string; emoji: string }
+  input: z.infer<typeof reactionSchema>
 ): Promise<ActionResult<{ active: boolean }>> {
   const auth = await requireUser(ctx);
   if (!auth.ok) return auth;
-  if (!auth.data.partner) return fail('CONFLICT', 'Aún no tienes pareja vinculada.');
-
-  const { data: existingRows } = await ctx.supabase
-    .from('reactions')
-    .select('id, emoji')
-    .eq('user_id', auth.data.userId)
-    .eq('target_type', input.targetType)
-    .eq('target_id', input.targetId);
-
-  const sameEmoji = (existingRows ?? []).find((r) => r.emoji === input.emoji);
-  if (sameEmoji) {
-    await ctx.supabase
-      .from('reactions')
-      .delete()
-      .eq('user_id', auth.data.userId)
-      .eq('target_type', input.targetType)
-      .eq('target_id', input.targetId);
-    ctx.revalidate('/');
-    ctx.revalidate('/pareja');
-    return ok({ active: false });
-  }
-
-  // RLS on reactions allows select/insert/delete (no update), so replace via delete + insert.
-  if ((existingRows ?? []).length > 0) {
-    await ctx.supabase
-      .from('reactions')
-      .delete()
-      .eq('user_id', auth.data.userId)
-      .eq('target_type', input.targetType)
-      .eq('target_id', input.targetId);
-  }
-
-  const partnerId = auth.data.partner.id;
-  const { error } = await ctx.supabase.from('reactions').insert({
-    couple_id: auth.data.couple.id,
-    user_id: auth.data.userId,
-    target_type: input.targetType,
-    target_id: input.targetId,
-    target_owner: partnerId,
-    emoji: input.emoji,
-  });
+  const parsed = reactionSchema.safeParse(input);
+  if (!parsed.success) return fail('VALIDATION', 'Reacción no válida.');
+  const { eventId, emoji } = parsed.data;
+  const { data, error } = await ctx.supabase
+    .rpc('toggle_feed_reaction', { p_event_id: eventId, p_emoji: emoji })
+    .maybeSingle();
   if (error) return fail('INTERNAL', 'No pudimos guardar tu reacción.');
+  if (!data) return fail('NOT_FOUND', 'La publicación no está disponible.');
 
-  const myName = auth.data.profile.display_name;
-  ctx.scheduleAfter(async () => {
-    await sendToUser(
-      partnerId,
-      {
-        title: `${myName} reaccionó ${input.emoji}`,
-        body: 'Toca para ver tu actividad',
-        url: '/pareja',
-        tag: `reaction:${input.targetId}`,
-      },
-      'reaction',
-      input.targetId
-    );
-  });
+  if (data.active && data.owner_id === auth.data.partner?.id) {
+    const myName = auth.data.profile.display_name;
+    ctx.scheduleAfter(async () => {
+      await sendToUser(
+        data.owner_id,
+        {
+          title: `${myName} reaccionó ${emoji}`,
+          body: 'Toca para ver tu actividad',
+          url: '/pareja',
+          tag: `reaction:${eventId}`,
+        },
+        'reaction',
+        eventId
+      );
+    });
+  }
 
   ctx.revalidate('/');
   ctx.revalidate('/pareja');
-  return ok({ active: true });
+  return ok({ active: data.active });
 }
 
 export async function sendNudgeService(

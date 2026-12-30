@@ -22,7 +22,7 @@ import {
   applyWildcardService,
 } from '@/server/services/checkin-body-wildcard';
 import { createGoalService, redeemGoalService } from '@/server/services/goals';
-import { logSportService } from '@/server/services/logs';
+import { logCardioService, logSportService } from '@/server/services/logs';
 import {
   addCardioBlockService,
   addPlanExerciseService,
@@ -495,7 +495,8 @@ describe('IT-FLOW-01..08 & IT-PRIV-01 (live Supabase)', () => {
     expect(ach?.code).toBe('first_together_session');
   });
 
-  it('IT-FLOW-06: comodín usado hoy y devuelto automáticamente al registrar deporte >= 15 min', async () => {
+  it.each(['fut', 'cardio primero', 'deporte cardio primero'])(
+    'IT-FLOW-06: el comodín suma de inmediato y se devuelve al alcanzar actividad (%s)', async (order) => {
     const ctxA = makeCtx(clientA);
 
     // Asegurar que hoy es un día planificado de fuerza (regla D §12.4).
@@ -511,22 +512,38 @@ describe('IT-FLOW-01..08 & IT-PRIV-01 (live Supabase)', () => {
     });
     expect(surv.ok).toBe(true);
 
+    const before = await getStreaks(ctxA);
     const w1 = await applyWildcardService(ctxA, realToday);
     expect(w1.ok).toBe(true);
     if (!w1.ok) return;
     expect(w1.data.remaining).toBe(1);
 
-    const sp = await logSportService(ctxA, {
-      sportId: 'fut',
-      date: realToday,
-      minutes: 60,
-      effort: 6,
-    });
-    expect(sp.ok).toBe(true);
+    const covered = await getStreaks(ctxA);
+    expect(covered?.myCurrent).toBe(before!.myCurrent + 1);
+    expect(covered?.sharedCurrent).toBe(before!.sharedCurrent);
+    expect((await getStatsSummary('week', USER_A, ctxA))?.activeDays).toBe(0);
+    const wildcard = (await getFeed(null, ctxA))?.items.find((item) => item.type === 'wildcard_used');
+    expect(wildcard).toBeDefined();
+
+    if (order === 'fut') {
+      expect((await logSportService(ctxA, { sportId: 'fut', date: realToday, minutes: 60, effort: 6 })).ok).toBe(true);
+    } else {
+      const cardio = () => logCardioService(ctxA, {
+        date: realToday, minutes: 10, cardioType: 'bici', intensity: 'moderada',
+      });
+      const sport = () => logSportService(ctxA, { sportId: 'cardio', date: realToday, minutes: 5, effort: 5 });
+      const [first, second] = order === 'cardio primero' ? [cardio, sport] as const : [sport, cardio] as const;
+      expect((await first()).ok).toBe(true);
+      expect((await getStreaks(ctxA))?.wildcardsRemaining).toBe(1);
+      expect((await second()).ok).toBe(true);
+    }
 
     const streaks = await getStreaks(ctxA);
     expect(streaks?.wildcardsRemaining).toBe(2);
     expect(streaks?.myDayMap.get(realToday)).toBe('activo');
+    expect(streaks?.myCurrent).toBe(covered?.myCurrent);
+    expect((await getStatsSummary('week', USER_A, ctxA))?.activeDays).toBe(1);
+    expect((await getFeed(null, ctxA))?.items.some((item) => item.id === wildcard!.id)).toBe(false);
   });
 
   it('IT-FLOW-07: POST /api/sync idempotente, límites (401/400) y recálculo', async () => {

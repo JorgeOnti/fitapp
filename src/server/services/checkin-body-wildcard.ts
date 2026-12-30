@@ -261,6 +261,25 @@ export async function applyWildcardService(
   return ok({ remaining: Math.max(0, auth.data.couple.wildcards_per_month - usedInMonth) });
 }
 
+export async function removeWildcardForDate(ctx: ServerContext, userId: string, date: string): Promise<boolean> {
+  const { data, error } = await ctx.supabase
+    .from('wildcards')
+    .delete()
+    .eq('user_id', userId)
+    .eq('date', date)
+    .select('id')
+    .maybeSingle();
+  if (error) return false;
+  if (!data) return true;
+  const { error: feedError } = await ctx.supabase
+    .from('feed_events')
+    .delete()
+    .eq('actor_id', userId)
+    .eq('type', 'wildcard_used')
+    .eq('ref_id', data.id);
+  return !feedError;
+}
+
 export async function undoWildcardService(
   ctx: ServerContext,
   date: string
@@ -268,21 +287,9 @@ export async function undoWildcardService(
   const auth = await requireUser(ctx);
   if (!auth.ok) return auth;
 
-  const { data: existing } = await ctx.supabase
-    .from('wildcards')
-    .select('id')
-    .eq('user_id', auth.data.userId)
-    .eq('date', date)
-    .maybeSingle();
-
-  if (existing) {
-    await Promise.all([
-      ctx.supabase.from('wildcards').delete().eq('id', existing.id),
-      ctx.supabase.from('feed_events').delete().eq('ref_id', existing.id).eq('actor_id', auth.data.userId),
-    ]);
-  }
+  const removed = await removeWildcardForDate(ctx, auth.data.userId, date);
   ctx.revalidate('/');
   ctx.revalidate('/progreso');
   ctx.revalidate('/pareja');
-  return ok({ removed: true });
+  return removed ? ok({ removed: true }) : fail('INTERNAL', 'No pudimos deshacer tu comodín.');
 }

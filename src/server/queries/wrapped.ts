@@ -1,11 +1,13 @@
 import 'server-only';
 import { addDaysISO, isoDow, localDate, weekStartOf } from '@/domain/dates';
+import { formatPersonalRecord } from '@/domain/exercise-units';
+import { activeDatesInRange } from '@/domain/stats';
 import type { MuscleGroup } from '@/domain/types';
 import { formatWeight } from '@/domain/units';
 import type { Database } from '@/types/database';
 import { requireUser } from '../auth';
 import { getDefaultServerContext, type ServerContext } from '../context';
-import { loadSharedStreakSummary } from '../services/goals';
+import { loadVisitedStreakSummary } from '../services/goals';
 import { loadExercisesCatalogRows } from '../services/helpers';
 
 const MUSCLE_LABELS: Record<MuscleGroup, string> = {
@@ -148,7 +150,7 @@ export async function getWeeklyWrapped(
       .eq('user_id', auth.userId)
       .eq('week_start', nextWeekStart)
       .maybeSingle(),
-    loadSharedStreakSummary(ctx, auth, today),
+    loadVisitedStreakSummary(ctx, auth, today),
   ]);
 
   const exMap = new Map(exercisesRows.map((e) => [e.id, e]));
@@ -158,7 +160,7 @@ export async function getWeeklyWrapped(
   const myCardio = (cardioRes.data ?? []).filter((c) => c.user_id === auth.userId);
   const mySports = (sportsLogsRes.data ?? []).filter((sp) => sp.user_id === auth.userId);
 
-  const myActiveDates = new Set<string>();
+  const myActiveDates = activeDatesInRange(streakInfo.myDayMap, weekStart, weekEnd);
   const minutesByDate = new Map<string, number>();
   const addMin = (date: string, min: number) => {
     minutesByDate.set(date, (minutesByDate.get(date) ?? 0) + min);
@@ -176,7 +178,6 @@ export async function getWeeklyWrapped(
     myTotalMinutes += m;
     myTotalKcal += Number(s.kcal ?? 0);
     myTotalVolumeKg += Number(s.volume_kg ?? 0);
-    myActiveDates.add(s.date);
     addMin(s.date, m);
 
     const setsBySe = new Map<string, number>();
@@ -199,13 +200,11 @@ export async function getWeeklyWrapped(
     myTotalMinutes += c.minutes;
     myTotalKcal += Number(c.kcal ?? 0);
     addMin(c.date, c.minutes);
-    if (c.minutes >= 15) myActiveDates.add(c.date);
   }
   for (const sp of mySports) {
     myTotalMinutes += sp.minutes;
     myTotalKcal += Number(sp.kcal ?? 0);
     addMin(sp.date, sp.minutes);
-    if (sp.minutes >= 15) myActiveDates.add(sp.date);
   }
 
   let topMuscle: WeeklyWrappedData['me']['topMuscle'] = null;
@@ -236,18 +235,12 @@ export async function getWeeklyWrapped(
     })
     .map((pr) => {
       const ex = exMap.get(pr.exercise_id);
-      const v = Number(pr.value);
-      const isWeightKind =
-        pr.kind === 'peso' || pr.kind === 'e1rm' || (pr.kind === 'volumen' && ex?.load_type === 'ext');
+      const record = formatPersonalRecord(pr.exercise_id, ex?.load_type, pr.kind, Number(pr.value), viewerUnit);
       return {
         id: pr.id,
         exerciseName: ex?.name ?? pr.exercise_id,
         kindLabel: PR_KIND_LABELS[pr.kind] ?? pr.kind,
-        valueLabel: isWeightKind
-          ? formatWeight(v, viewerUnit)
-          : pr.kind === 'tiempo'
-            ? `${v} s`
-            : `${v} reps`,
+        valueLabel: record.displayLabel,
       };
     });
 
@@ -262,23 +255,20 @@ export async function getWeeklyWrapped(
     const pCardio = (cardioRes.data ?? []).filter((c) => c.user_id === pid);
     const pSports = (sportsLogsRes.data ?? []).filter((sp) => sp.user_id === pid);
 
-    const pActiveDates = new Set<string>();
+    const pActiveDates = activeDatesInRange(streakInfo.partnerDayMap, weekStart, weekEnd);
     let pMinutes = 0;
     let pKcal = 0;
     for (const s of pSessions) {
       pMinutes += s.active_minutes ?? 0;
       pKcal += Number(s.kcal ?? 0);
-      pActiveDates.add(s.date);
     }
     for (const c of pCardio) {
       pMinutes += c.minutes;
       pKcal += Number(c.kcal ?? 0);
-      if (c.minutes >= 15) pActiveDates.add(c.date);
     }
     for (const sp of pSports) {
       pMinutes += sp.minutes;
       pKcal += Number(sp.kcal ?? 0);
-      if (sp.minutes >= 15) pActiveDates.add(sp.date);
     }
 
     let togetherDays = 0;

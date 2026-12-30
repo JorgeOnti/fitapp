@@ -134,12 +134,11 @@ export function WeeklyWrappedClient({ data }: { data: WeeklyWrappedData }) {
                 </p>
                 <h1 className="text-3xl font-extrabold font-heading leading-tight">{headline}</h1>
                 <p className="text-sm text-[var(--text-muted)]">
-                  {data.me.displayName}, estuviste activo{' '}
+                  Días activos:{' '}
                   <span className="font-bold text-[var(--text)] tabular-nums">
                     {data.me.activeDays}
-                    {data.me.plannedDays > 0 ? ` de ${data.me.plannedDays}` : ''}
                   </span>{' '}
-                  días.
+                  · Planificados: {data.me.plannedDays}
                 </p>
               </div>
             </div>

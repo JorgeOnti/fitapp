@@ -16,7 +16,7 @@ import {
   type ServerContext,
 } from '@/server/context';
 import { getSessionForSummary } from '@/server/queries/workout';
-import { loadSharedStreakSummary } from '@/server/services/goals';
+import { loadVisitedStreakSummary } from '@/server/services/goals';
 import { startSessionService } from '@/server/services/workout';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
@@ -554,13 +554,22 @@ describe('PERF: Round 2 query & service roundtrips', () => {
     expect(maxConcurrent).toBe(2);
   });
 
-  it('loadSharedStreakSummary selects only session_id on sets', async () => {
-    const setsSelects: string[] = [];
-    const makeEmptyQuery = () => {
-      const result = Promise.resolve({ data: [], error: null });
+  it('loads at most one work-set marker per closed session without scanning all sets separately', async () => {
+    const selects = new Map<string, string>();
+    const filters = vi.fn();
+    const limits = vi.fn();
+    const date = '2026-12-22';
+    const rested = { user_id: USER_ID, date, kind: 'descanso' };
+    const visits = [{ user_id: PARTNER_ID, date }];
+    const upsert = vi.fn().mockResolvedValueOnce({ error: null }).mockResolvedValue({ error: { code: '42501' } });
+    const makeQuery = (table: string) => {
+      const data = table === 'plan_days' ? [rested, { ...rested, user_id: PARTNER_ID }]
+        : table === 'daily_visits' ? visits : [];
+      const result = Promise.resolve({ data, error: null });
       const chain: Record<string, unknown> = {
         in: () => chain,
-        eq: () => chain,
+        eq: (...args: unknown[]) => { filters(table, ...args); return chain; },
+        limit: (...args: unknown[]) => { limits(table, ...args); return chain; },
         lte: () => chain,
         order: () => chain,
         then: result.then.bind(result),
@@ -570,9 +579,10 @@ describe('PERF: Round 2 query & service roundtrips', () => {
     const supabase = {
       from(table: string) {
         return {
+          upsert,
           select(cols: string) {
-            if (table === 'sets') setsSelects.push(cols);
-            return makeEmptyQuery();
+            selects.set(table, cols);
+            return makeQuery(table);
           },
         };
       },
@@ -603,8 +613,24 @@ describe('PERF: Round 2 query & service roundtrips', () => {
     };
 
     const ctx = enableContextMemo(makeCtx(supabase));
-    await loadSharedStreakSummary(ctx, auth, '2026-12-22');
+    const [first, second] = await Promise.all([
+      loadVisitedStreakSummary(ctx, auth, date), loadVisitedStreakSummary(ctx, auth, date),
+    ]);
+    expect(upsert).toHaveBeenCalledExactlyOnceWith(
+      { user_id: USER_ID, date }, { onConflict: 'user_id,date', ignoreDuplicates: true }
+    );
+    expect(first).toBe(second);
+    expect(first).toMatchObject({ myCurrent: 1, partnerCurrent: 1, sharedCurrent: 1, togetherDays: 0 });
 
-    expect(setsSelects).toEqual(['session_id']);
+    expect(selects.has('sets')).toBe(false);
+    expect(selects.get('workout_sessions')).toContain('sets(is_warmup)');
+    expect(filters).toHaveBeenCalledWith('workout_sessions', 'sets.is_warmup', false);
+    expect(limits).toHaveBeenCalledWith('workout_sessions', 1, { referencedTable: 'sets' });
+
+    clearContextMemo(ctx);
+    expect(await loadVisitedStreakSummary(ctx, auth, date)).toMatchObject({ myCurrent: 0, sharedCurrent: 0 });
+    visits.push({ user_id: USER_ID, date });
+    clearContextMemo(ctx);
+    expect(await loadVisitedStreakSummary(ctx, auth, date)).toMatchObject({ myCurrent: 1, sharedCurrent: 1 });
   });
 });

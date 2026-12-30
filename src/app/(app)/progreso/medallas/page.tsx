@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ACHIEVEMENT_META } from '@/domain/achievements';
-import { formatWeight, fromKg } from '@/domain/units';
+import { formatPersonalRecord } from '@/domain/exercise-units';
 import { requireUser } from '@/server/auth';
 import { getDefaultServerContext } from '@/server/context';
 
@@ -16,7 +16,7 @@ export default async function MedalsPage() {
     ctx.supabase.from('achievements').select('*').eq('user_id', auth.userId).order('achieved_at', { ascending: false }),
     ctx.supabase
       .from('personal_records')
-      .select('id, kind, value, achieved_at, exercises(name)')
+      .select('id, exercise_id, kind, value, achieved_at, exercises(name, load_type)')
       .eq('user_id', auth.userId)
       .order('achieved_at', { ascending: false })
       .limit(30),
@@ -51,18 +51,12 @@ export default async function MedalsPage() {
           <p className="text-sm text-[var(--text-muted)]">Aún no hay PRs registrados.</p>
         ) : (
           (prRes.data ?? []).map((pr) => {
-            const ex = pr.exercises as unknown as { name: string } | null;
-            const v = Number(pr.value);
-            const label =
-              pr.kind === 'peso' || pr.kind === 'e1rm'
-                ? formatWeight(fromKg(v, 'kg'), unit)
-                : pr.kind === 'tiempo'
-                  ? `${v} s`
-                  : `${v}`;
+            const ex = pr.exercises;
+            const record = formatPersonalRecord(pr.exercise_id, ex?.load_type, pr.kind, Number(pr.value), unit);
             return (
               <div key={pr.id} className="flex items-center justify-between text-sm tabular-nums">
                 <span className="truncate">{ex?.name ?? 'Ejercicio'} · {pr.kind}</span>
-                <span className="font-bold text-[var(--pr-gold)] shrink-0 ml-2">{label}</span>
+                <span className="font-bold text-[var(--pr-gold)] shrink-0 ml-2">{record.displayLabel}</span>
               </div>
             );
           })

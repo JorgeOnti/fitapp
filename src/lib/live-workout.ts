@@ -1,5 +1,6 @@
 'use client';
 
+import { sideSuffix } from '@/domain/exercise-units';
 import { type RestTimerState } from './rest-timer';
 import type { LocalExerciseState, LocalSessionState, LocalSetState } from './workout-store';
 
@@ -46,7 +47,7 @@ export function nextPendingSet(session: LocalSessionState): LiveSetInfo | null {
       exerciseName: ex.name,
       setNumber: s.isWarmup ? null : workSets.indexOf(s) + 1,
       setTotal: workSets.length,
-      label: setLabel(ex, s, session.viewerUnit),
+      label: setLabel(ex, s, session.viewerUnit) + sideSuffix(ex.exerciseId),
     };
   }
   return null;

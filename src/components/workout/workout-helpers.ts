@@ -1,3 +1,4 @@
+import { sideSuffix } from '@/domain/exercise-units';
 import { WARMUP_MINUTES } from '@/domain/generator/prescription';
 import type { SessionForLoggingView } from '@/server/queries/workout';
 import type { LocalExerciseState, LocalSessionState, LocalSetState } from '@/lib/workout-store';
@@ -46,6 +47,12 @@ export function sortSets(sets: LocalSetState[]): LocalSetState[] {
 
 export function nextSetIndex(ex: LocalExerciseState): number {
   return Math.max(0, ...ex.sets.map((s) => s.setIndex)) + 1;
+}
+
+export function holdIntervalResult(exerciseId: string, firstSideSeconds: number | null, seconds: number) {
+  if (!sideSuffix(exerciseId)) return { complete: true, seconds };
+  if (firstSideSeconds === null) return { complete: false, seconds };
+  return { complete: true, seconds: Math.min(firstSideSeconds, seconds) };
 }
 
 type Ghost = { weight: number | null; reps: number | null; seconds: number | null; isWarmup: boolean };

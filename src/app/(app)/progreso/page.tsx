@@ -2,6 +2,7 @@ import { ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { StreakFlame } from '@/components/ui/StreakFlame';
+import { diffDaysISO } from '@/domain/dates';
 import { getStatsSummary, getStreaks, type StatsRange } from '@/server/queries/stats';
 
 export default async function ProgressPage({
@@ -16,6 +17,9 @@ export default async function ProgressPage({
   const [summary, streaks] = await Promise.all([getStatsSummary(range), getStreaks()]);
   if (!summary || !streaks) redirect('/login');
 
+  const rangeLabel = new Intl.DateTimeFormat('es-MX', {
+    day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+  }).formatRange(new Date(summary.fromDate), new Date(summary.toDate));
   const maxBar = Math.max(
     1,
     ...summary.weeklyBars.map((b) => b.pesasMin + b.cardioMin + b.deportesMin)
@@ -52,11 +56,13 @@ export default async function ProgressPage({
       </div>
 
       <section className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 grid grid-cols-3 gap-2 text-center tabular-nums">
+        <p className="col-span-3 text-xs text-[var(--text-muted)]">
+          Últimos {diffDaysISO(summary.fromDate, summary.toDate) + 1} días · {rangeLabel}
+        </p>
         <div>
           <p className="text-xs text-[var(--text-muted)]">Días activos</p>
-          <p className="text-lg font-extrabold">
-            {summary.activeDays}/{summary.plannedDays}
-          </p>
+          <p className="text-lg font-extrabold">{summary.activeDays}</p>
+          <p className="text-xs text-[var(--text-muted)]">Planificados: {summary.plannedDays}</p>
         </div>
         <div>
           <p className="text-xs text-[var(--text-muted)]">Minutos</p>
@@ -66,6 +72,19 @@ export default async function ProgressPage({
           <p className="text-xs text-[var(--text-muted)]">Kcal</p>
           <p className="text-lg font-extrabold">{summary.breakdown.totalKcal}</p>
         </div>
+        <details className="col-span-3 border-t border-[var(--border)] text-left text-xs text-[var(--text-muted)]">
+          <summary className="min-h-[44px] leading-[44px] cursor-pointer font-semibold text-[var(--text)]">
+            ¿Cómo se cuentan los días?
+          </summary>
+          <p>
+            Cada fecha cuenta una sola vez si terminas un entreno con al menos una serie de trabajo,
+            registras un deporte de 15 min o más, o acumulas 15 min de cardio (por ejemplo, 10 + 5).
+          </p>
+          <p className="mt-2">
+            El plan cuenta los días de fuerza o deporte previstos. También puedes sumar días activos
+            fuera del plan. Los comodines y las visitas en descanso suman a la racha, no a los días activos.
+          </p>
+        </details>
       </section>
 
       <section className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 space-y-3">

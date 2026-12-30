@@ -22,6 +22,7 @@ import {
   dayStatus,
   individualStreak,
   sharedStreak,
+  streakTotals,
   wildcardsRemaining,
 } from '@/domain/streaks';
 import { activityCategory, heatmapLevel, periodSummary, togetherHeatmapLevel } from '@/domain/stats';
@@ -254,8 +255,8 @@ describe('UT-STK-* / UT-BAL / UT-MOT / UT-HM / UT-GOAL', () => {
       { date: '2026-12-25', status: 'activo' as const },
       { date: '2026-12-26', status: 'pendiente' as const },
     ];
-    expect(individualStreak(days, '2026-12-26')).toBe(3);
-    expect(bestIndividualStreak(days)).toBe(3);
+    expect(individualStreak(days, '2026-12-26')).toBe(4);
+    expect(bestIndividualStreak(days)).toBe(4);
 
     const a = [
       { date: '2026-12-21', status: 'activo' as const },
@@ -275,8 +276,8 @@ describe('UT-STK-* / UT-BAL / UT-MOT / UT-HM / UT-GOAL', () => {
     ];
     expect(sharedStreak(a, b, '2026-12-26')).toBe(1);
     const bFixed = b.map((d) => (d.date === '2026-12-24' ? { ...d, status: 'comodin' as const } : d));
-    // V (ambos) + J (A activo / B comodín) + X (B activo) + L (A activo), saltando M (ambos neutros) = 4
-    expect(sharedStreak(a, bFixed, '2026-12-26')).toBe(4);
+    // Solo el jueves (actividad + comodín) y el viernes (dos actividades) cuentan para ambos.
+    expect(sharedStreak(a, bFixed, '2026-12-26')).toBe(2);
 
     // Hoy: A ya activo y B pendiente -> espera (no suma hoy todavía)
     expect(
@@ -313,14 +314,14 @@ describe('UT-STK-* / UT-BAL / UT-MOT / UT-HM / UT-GOAL', () => {
         '2026-12-22'
       )
     ).toBe(2);
-    // Cuando A está activo y B tiene descanso o comodín -> suma +1
+    // Un descanso sin visita no aporta el día; un comodín sí.
     expect(
       sharedStreak(
         [{ date: '2026-12-22', status: 'activo' }],
         [{ date: '2026-12-22', status: 'descanso' }],
         '2026-12-22'
       )
-    ).toBe(1);
+    ).toBe(0);
     expect(
       sharedStreak(
         [{ date: '2026-12-22', status: 'activo' }],
@@ -329,7 +330,7 @@ describe('UT-STK-* / UT-BAL / UT-MOT / UT-HM / UT-GOAL', () => {
       )
     ).toBe(1);
 
-    // Días de descanso visitados: extienden racha activa pero no inician desde 0 ni reviven racha rota.
+    // La visita a un descanso programado también puede iniciar una racha nueva.
     expect(
       dayStatus(
         {
@@ -355,7 +356,7 @@ describe('UT-STK-* / UT-BAL / UT-MOT / UT-HM / UT-GOAL', () => {
         ],
         '2026-12-24'
       )
-    ).toBe(2);
+    ).toBe(3);
     expect(
       sharedStreak(
         [
@@ -385,7 +386,7 @@ describe('UT-STK-* / UT-BAL / UT-MOT / UT-HM / UT-GOAL', () => {
         ],
         '2026-12-23'
       )
-    ).toBe(0);
+    ).toBe(1);
     // (descanso_visitado, comodin) extiende racha activa; (comodin, descanso) no visitado queda neutro.
     expect(
       sharedStreak(
@@ -402,6 +403,30 @@ describe('UT-STK-* / UT-BAL / UT-MOT / UT-HM / UT-GOAL', () => {
         '2026-12-23'
       )
     ).toBe(2);
+  });
+
+  it('credits one wildcard immediately and waits for the other member on that date', () => {
+    const date = '2026-12-22';
+    const mine = [{ date, status: 'comodin' as const }];
+    expect(individualStreak([...mine, ...mine], date)).toBe(1);
+    expect(sharedStreak(mine, [], date)).toBe(0);
+    expect(sharedStreak(mine, [{ date, status: 'pendiente' }], date)).toBe(0);
+    for (const status of ['activo', 'comodin', 'descanso_visitado'] as const) {
+      expect(sharedStreak(mine, [{ date, status }], date)).toBe(1);
+      expect(sharedStreak([{ date, status }], mine, date)).toBe(1);
+    }
+  });
+
+  it('keeps the historical best, resets on either failure and ignores future dates', () => {
+    const days = new Map([
+      ['2026-12-23', 'activo'], ['2026-12-22', 'comodin'], ['2026-12-21', 'activo'],
+      ['2026-12-24', 'descanso_visitado'], ['2026-12-25', 'activo'],
+    ] as const);
+    const other = new Map([...days, ['2026-12-23', 'fallado']] as const);
+    expect(streakTotals(days, '2026-12-24')).toEqual({ current: 4, best: 4 });
+    expect(streakTotals(other, '2026-12-24')).toEqual({ current: 1, best: 2 });
+    expect(streakTotals(days, '2026-12-24', other)).toEqual({ current: 1, best: 2 });
+    expect(streakTotals(days, '2026-12-24', new Map())).toEqual({ current: 0, best: 0 });
   });
 
   it('UT-STK-04: wildcard month reset and window rules', () => {

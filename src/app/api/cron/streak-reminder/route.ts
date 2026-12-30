@@ -1,13 +1,9 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { localDate, localTimeHHMM } from '@/domain/dates';
-import {
-  dayStatus,
-  individualStreak,
-  sharedStreak,
-  type DayStatus,
-} from '@/domain/streaks';
+import { streakTotals } from '@/domain/streaks';
 import { sendToUser, type PushDeps } from '@/server/push';
+import { buildMemberDayMap } from '@/server/services/day-status';
 import { getAdminSupabaseClient } from '@/server/supabase/admin';
 
 export interface StreakReminderCandidate {
@@ -44,7 +40,6 @@ async function listCandidatesFromAdmin(now: Date): Promise<StreakReminderCandida
     { data: couples },
     { data: planDays },
     { data: sessions },
-    { data: workSets },
     { data: sportLogs },
     { data: sports },
     { data: cardioLogs },
@@ -56,9 +51,10 @@ async function listCandidatesFromAdmin(now: Date): Promise<StreakReminderCandida
     admin.from('plan_days').select('user_id, date, kind'),
     admin
       .from('workout_sessions')
-      .select('id, user_id, date, status')
-      .in('status', ['completed', 'auto_closed']),
-    admin.from('sets').select('session_id').eq('is_warmup', false),
+      .select('user_id, date, sets(is_warmup)')
+      .in('status', ['completed', 'auto_closed'])
+      .eq('sets.is_warmup', false)
+      .limit(1, { referencedTable: 'sets' }),
     admin.from('sport_logs').select('user_id, date, sport_id, minutes'),
     admin.from('sports').select('id, category'),
     admin.from('cardio_logs').select('user_id, date, minutes'),
@@ -67,78 +63,16 @@ async function listCandidatesFromAdmin(now: Date): Promise<StreakReminderCandida
   ]);
 
   const tzByCouple = new Map((couples ?? []).map((c) => [c.id, c.timezone]));
-  const sportCat = new Map((sports ?? []).map((s) => [s.id, s.category]));
-  const workSetsBySession = new Map<string, number>();
-  for (const s of workSets ?? []) {
-    workSetsBySession.set(s.session_id, (workSetsBySession.get(s.session_id) ?? 0) + 1);
-  }
-
-  function buildUserDays(uid: string, today: string): { date: string; status: DayStatus }[] {
-    const userPlans = (planDays ?? []).filter((d) => d.user_id === uid && d.date <= today);
-    const allDates = new Set<string>(userPlans.map((d) => d.date));
-    const planByDate = new Map(userPlans.map((d) => [d.date, d.kind]));
-
-    const workSetsByDate = new Map<string, number>();
-    for (const s of sessions ?? []) {
-      if (s.user_id !== uid || s.date > today) continue;
-      allDates.add(s.date);
-      workSetsByDate.set(
-        s.date,
-        (workSetsByDate.get(s.date) ?? 0) + (workSetsBySession.get(s.id) ?? 0)
-      );
-    }
-
-    const sportMaxByDate = new Map<string, number>();
-    const cardioSumByDate = new Map<string, number>();
-    for (const sl of sportLogs ?? []) {
-      if (sl.user_id !== uid || sl.date > today) continue;
-      allDates.add(sl.date);
-      if (sportCat.get(sl.sport_id) === 'cardio') {
-        cardioSumByDate.set(sl.date, (cardioSumByDate.get(sl.date) ?? 0) + sl.minutes);
-      } else {
-        sportMaxByDate.set(sl.date, Math.max(sportMaxByDate.get(sl.date) ?? 0, sl.minutes));
-      }
-    }
-
-    for (const cl of cardioLogs ?? []) {
-      if (cl.user_id !== uid || cl.date > today) continue;
-      allDates.add(cl.date);
-      cardioSumByDate.set(cl.date, (cardioSumByDate.get(cl.date) ?? 0) + cl.minutes);
-    }
-
-    const wildcardDates = new Set(
-      (wildcards ?? []).filter((w) => w.user_id === uid && w.date <= today).map((w) => w.date)
-    );
-    for (const wd of wildcardDates) allDates.add(wd);
-
-    const visitedDates = new Set(
-      (visits ?? []).filter((v) => v.user_id === uid && v.date <= today).map((v) => v.date)
-    );
-    for (const vd of visitedDates) allDates.add(vd);
-
-    allDates.add(today);
-
-    return Array.from(allDates)
-      .filter((d) => d <= today)
-      .sort()
-      .map((date) => {
-        const kind = planByDate.get(date);
-        const status = dayStatus(
-          {
-            date,
-            hasPlan: kind !== undefined,
-            plannedActive: kind === 'fuerza' || kind === 'deporte',
-            completedStrengthWorkSets: workSetsByDate.get(date) ?? 0,
-            sportMinutesMax: sportMaxByDate.get(date) ?? 0,
-            totalCardioMinutes: cardioSumByDate.get(date) ?? 0,
-            hasWildcard: wildcardDates.has(date),
-            visited: visitedDates.has(date),
-          },
-          today
-        );
-        return { date, status };
-      });
-  }
+  const restDays = new Set((planDays ?? []).filter((d) => d.kind === 'descanso').map((d) => `${d.user_id}:${d.date}`));
+  const rows = {
+    planDays: planDays ?? [],
+    sessions: sessions ?? [],
+    sportLogs: sportLogs ?? [],
+    sportCategories: new Map((sports ?? []).map((s) => [s.id, s.category])),
+    cardioLogs: cardioLogs ?? [],
+    wildcards: wildcards ?? [],
+    visits: visits ?? [],
+  };
 
   const profilesByCouple = new Map<string, string[]>();
   for (const prof of profiles ?? []) {
@@ -154,20 +88,17 @@ async function listCandidatesFromAdmin(now: Date): Promise<StreakReminderCandida
     const hourLocal = Number(localTimeHHMM(now, tz).slice(0, 2));
     if (hourLocal < 19) continue;
 
-    const daysByUser = new Map(memberIds.map((uid) => [uid, buildUserDays(uid, today)]));
-    const coupleStreak =
-      memberIds.length >= 2
-        ? sharedStreak(daysByUser.get(memberIds[0]!) ?? [], daysByUser.get(memberIds[1]!) ?? [], today)
-        : 0;
+    const daysByUser = new Map(memberIds.map((uid) => [uid, buildMemberDayMap(uid, today, rows)]));
+    const [first, second] = daysByUser.values();
+    const coupleStreak = first && second ? streakTotals(first, today, second).current : 0;
 
-    for (const uid of memberIds) {
-      const userDays = daysByUser.get(uid) ?? [];
-      const todayStatus = userDays.find((d) => d.date === today)?.status ?? 'descanso';
-      const myStreak = individualStreak(userDays, today);
+    for (const [uid, userDays] of daysByUser) {
+      const todayStatus = userDays.get(today);
+      const myStreak = streakTotals(userDays, today).current;
 
       if (todayStatus === 'pendiente') {
         out.push({ userId: uid, date: today, hourLocal, reason: 'workout', myStreak, coupleStreak });
-      } else if (todayStatus === 'descanso' && (myStreak > 0 || coupleStreak > 0)) {
+      } else if (todayStatus === 'descanso' && restDays.has(`${uid}:${today}`) && (myStreak > 0 || coupleStreak > 0)) {
         out.push({ userId: uid, date: today, hourLocal, reason: 'rest_visit', myStreak, coupleStreak });
       }
     }

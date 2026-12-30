@@ -15,6 +15,7 @@ export default async function RegisterWeightPage() {
     <WeightLogClient
       date={today}
       unit={authRes.data.profile.weight_unit}
+      shared={authRes.data.privacy.share_body}
       lastWeightKg={lastWeightKg}
     />
   );

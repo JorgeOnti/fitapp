@@ -10,6 +10,7 @@ import { Chip } from '@/components/ui/Chip';
 import { ChipGroup } from '@/components/ui/ChipGroup';
 import { Stepper } from '@/components/ui/Stepper';
 import { useToast } from '@/components/ui/Toast';
+import { formatExerciseTarget, sideSuffix } from '@/domain/exercise-units';
 import { formatWeight } from '@/domain/units';
 import {
   addCardioBlock,
@@ -48,6 +49,7 @@ export interface PastDayActivity {
     kcal: number;
     exercises: {
       id: string;
+      exerciseId: string;
       name: string;
       loadType: Database['public']['Enums']['load_type'];
       sets: {
@@ -108,6 +110,8 @@ export function DayEditorClient({
   const [cardioOpen, setCardioOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
   const [editItem, setEditItem] = useState<PlanDayView['exercises'][number] | null>(null);
+  const editUnit = editItem?.exercise?.load_type === 'tiempo' ? 'Segundos' : 'Reps';
+  const editSide = editItem ? sideSuffix(editItem.exercise_id) : '';
   const [search, setSearch] = useState('');
 
   const [cardioType, setCardioType] = useState<CardioType>('caminata');
@@ -284,6 +288,7 @@ export function DayEditorClient({
                               return `${s.reps ?? 0} reps`;
                             })
                             .join(' · ')}
+                          {sideSuffix(ex.exerciseId)}
                         </p>
                       </div>
                     ))}
@@ -334,8 +339,8 @@ export function DayEditorClient({
               >
                 <p className="font-bold text-sm truncate">{pe.exercise?.name ?? pe.exercise_id}</p>
                 <p className="text-xs text-[var(--text-muted)] tabular-nums">
-                  {pe.sets} × {pe.reps_min}-{pe.reps_max}
-                  {pe.exercise?.load_type === 'tiempo' ? ' s' : ''} · descanso {pe.rest_seconds} s
+                  {formatExerciseTarget(pe.exercise_id, pe.exercise?.load_type, pe.sets, pe.reps_min, pe.reps_max)}
+                  {' · '}descanso {pe.rest_seconds} s
                 </p>
               </div>
             ))}
@@ -388,7 +393,8 @@ export function DayEditorClient({
               >
                 <p className="font-bold text-sm truncate">{pe.exercise?.name ?? pe.exercise_id}</p>
                 <p className="text-xs text-[var(--text-muted)] tabular-nums">
-                  {pe.sets} × {pe.reps_min}-{pe.reps_max} · descanso {pe.rest_seconds} s
+                  {formatExerciseTarget(pe.exercise_id, pe.exercise?.load_type, pe.sets, pe.reps_min, pe.reps_max)}
+                  {' · '}descanso {pe.rest_seconds} s
                 </p>
               </button>
               <button
@@ -576,7 +582,7 @@ export function DayEditorClient({
                 }}
                 className="cv-auto min-h-[48px] w-full rounded-2xl bg-[var(--surface-2)] border border-[var(--border)] px-4 py-2 text-left cursor-pointer"
               >
-                <p className="text-sm font-bold">{ex.name}</p>
+                <p className="text-sm font-bold">{ex.name}{sideSuffix(ex.id)}</p>
                 <p className="text-xs text-[var(--text-muted)]">
                   {swapMuscle && ex.primary_muscle === swapMuscle ? '⭐ mismo músculo · ' : ''}
                   {ex.primary_muscle} · {ex.min_equipment}
@@ -606,22 +612,22 @@ export function DayEditorClient({
               />
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold">Reps mín.</span>
+              <span className="text-sm font-semibold">{editUnit} mín.{editSide}</span>
               <Stepper
                 value={editItem.reps_min}
                 min={1}
                 max={60}
-                label="Reps mínimas"
+                label={`${editUnit} mín.${editSide}`}
                 onChange={(reps_min) => setEditItem({ ...editItem, reps_min })}
               />
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold">Reps máx.</span>
+              <span className="text-sm font-semibold">{editUnit} máx.{editSide}</span>
               <Stepper
                 value={editItem.reps_max}
                 min={editItem.reps_min}
                 max={120}
-                label="Reps máximas"
+                label={`${editUnit} máx.${editSide}`}
                 onChange={(reps_max) => setEditItem({ ...editItem, reps_max })}
               />
             </div>

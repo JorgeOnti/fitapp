@@ -4,6 +4,7 @@ import {
   isInQuietHours,
   isoWeekLabel,
   localDate,
+  monthEndISO,
   weekStartFromIsoLabel,
   weekStartOf,
 } from '@/domain/dates';
@@ -44,6 +45,13 @@ describe('UT-DATE-* dates, ISO weeks & quiet hours', () => {
     expect(isInQuietHours('05:59', '01:00', '06:00')).toBe(true);
     expect(isInQuietHours('06:00', '01:00', '06:00')).toBe(false);
     expect(isInQuietHours('03:00', '08:00', '08:00')).toBe(false);
+  });
+
+  it('ends monthly progress queries on a valid calendar date', () => {
+    expect(monthEndISO('2026-02')).toBe('2026-02-28');
+    expect(monthEndISO('2028-02')).toBe('2028-02-29');
+    expect(monthEndISO('2026-11')).toBe('2026-11-30');
+    expect(monthEndISO('2026-12')).toBe('2026-12-31');
   });
 });
 

@@ -257,6 +257,41 @@ describe('RLS-01..19 privacy, triggers, RPC & Storage against Supabase', () => {
     expect(plSel.error).not.toBeNull();
   });
 
+  it('limits reactions to one per member and post, including self reactions', async () => {
+    const ref_id = crypto.randomUUID();
+    const first = crypto.randomUUID();
+    const second = crypto.randomUUID();
+    const post = { couple_id: COUPLE_AB, actor_id: USER_A, ref_id };
+    const { error } = await clientA.from('feed_events').insert([
+      { ...post, id: first, type: 'goal_created' }, { ...post, id: second, type: 'goal_achieved' },
+    ]);
+    expect(error).toBeNull();
+    const toggle = (client: typeof clientA, event: string, emoji: string) =>
+      client.rpc('toggle_feed_reaction', { p_event_id: event, p_emoji: emoji }).maybeSingle();
+    expect((await toggle(clientA, first, '⭐')).data).toEqual({ owner_id: USER_A, active: true });
+    expect((await toggle(clientB, first, '🔥')).data?.active).toBe(true);
+    expect((await toggle(clientB, first, '💪')).data?.active).toBe(true);
+    expect((await toggle(clientB, second, '💜')).data?.active).toBe(true);
+    for (const client of [clientA, clientB]) {
+      const { data } = await client.from('feed_events').select('id, reactions(user_id, emoji)').in('id', [first, second]);
+      const reactions = data?.find((post) => post.id === first)?.reactions;
+      expect(reactions).toHaveLength(2);
+      expect(reactions).toEqual(expect.arrayContaining([{ user_id: USER_A, emoji: '⭐' }, { user_id: USER_B, emoji: '💪' }]));
+      expect(data?.find((post) => post.id === second)?.reactions).toEqual([{ user_id: USER_B, emoji: '💜' }]);
+    }
+    const other = await toggle(intruderClient, first, '⭐');
+    expect(other.error).toBeNull();
+    expect(other.data).toBeNull();
+    expect((await toggle(anonClient, first, '⭐')).error).not.toBeNull();
+    const notMine = await clientB.from('reactions').update({ emoji: '💪' }).eq('event_id', first).eq('user_id', USER_A).select();
+    expect(notMine.data).toEqual([]);
+    expect((await toggle(clientB, first, '💪')).data?.active).toBe(false);
+    expect((await clientB.from('reactions').select('user_id, emoji').eq('event_id', first)).data)
+      .toEqual([{ user_id: USER_A, emoji: '⭐' }]);
+    await clientA.from('feed_events').delete().in('id', [first, second]);
+    expect((await clientB.from('reactions').select('id').in('event_id', [first, second])).data).toEqual([]);
+  });
+
   it('RLS-10, RLS-11 & RLS-12: column grants, unique accent color & immutable library', async () => {
     // Cannot mutate couple_id on profiles.
     const colErr = await clientA

@@ -1,4 +1,5 @@
 import { roundKcal } from './calories';
+import type { DayStatus } from './streaks';
 import type { SportCategory } from './types';
 
 export type ActivityCategory = 'pesas' | 'cardio' | 'deportes';
@@ -17,6 +18,14 @@ export function activityCategory(
   if (kind === 'strength') return 'pesas';
   if (kind === 'cardio_log') return 'cardio';
   return sportCategory === 'cardio' ? 'cardio' : 'deportes';
+}
+
+export function activeDatesInRange(days: ReadonlyMap<string, DayStatus>, fromDate: string, toDate: string) {
+  const dates = new Set<string>();
+  for (const [date, status] of days) {
+    if (status === 'activo' && date >= fromDate && date <= toDate) dates.add(date);
+  }
+  return dates;
 }
 
 export function heatmapLevel(activeMinutes: number): 0 | 1 | 2 | 3 | 4 {

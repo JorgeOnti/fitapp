@@ -4,6 +4,7 @@ import {
   format,
   getISOWeek,
   getISOWeekYear,
+  lastDayOfMonth,
   parseISO,
   startOfISOWeek,
 } from 'date-fns';
@@ -138,6 +139,10 @@ export function diffDaysISO(fromDate: string, toDate: string): number {
 
 export function monthKey(dateStr: string): string {
   return dateStr.slice(0, 7);
+}
+
+export function monthEndISO(month: string): string {
+  return format(lastDayOfMonth(parseISO(`${month}-01`)), 'yyyy-MM-dd');
 }
 
 function parseMinutes(hhmm: string): number {

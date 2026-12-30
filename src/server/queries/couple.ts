@@ -4,9 +4,10 @@ import { goalProgress, type GoalProgressResult } from '@/domain/goals';
 import type { Tables } from '@/types/database';
 import { requireUser } from '../auth';
 import { getDefaultServerContext, type ServerContext } from '../context';
-import { loadSharedStreakSummary } from '../services/goals';
+import type { FeedPost } from '../feed';
+import { loadVisitedStreakSummary } from '../services/goals';
 
-export interface FeedEventView extends Tables<'feed_events'> {
+export interface FeedEventView extends FeedPost {
   actor: {
     id: string;
     displayName: string;
@@ -15,7 +16,6 @@ export interface FeedEventView extends Tables<'feed_events'> {
     accentColor: Tables<'profiles'>['accent_color'];
   };
   photoUrl: string | null;
-  reactions: Tables<'reactions'>[];
 }
 
 export interface FeedPage {
@@ -35,7 +35,7 @@ export async function getFeed(
   const pageSize = 20;
   let query = ctx.supabase
     .from('feed_events')
-    .select('*')
+    .select('*, reactions(user_id, emoji)')
     .eq('couple_id', auth.couple.id)
     .order('created_at', { ascending: false })
     .limit(pageSize + 1);
@@ -50,15 +50,11 @@ export async function getFeed(
   const slice = hasMore ? events.slice(0, pageSize) : events;
   if (slice.length === 0) return { items: [], nextCursor: null };
 
-  const refIds = slice.map((e) => e.ref_id).filter((id): id is string => Boolean(id));
   const sessIds = slice.filter((e) => e.type === 'session_completed' && e.ref_id).map((e) => e.ref_id!);
   const sportIds = slice.filter((e) => e.type === 'sport_logged' && e.ref_id).map((e) => e.ref_id!);
   const cardioIds = slice.filter((e) => e.type === 'cardio_logged' && e.ref_id).map((e) => e.ref_id!);
 
-  const [reactRes, sessPhotosRes, sportPhotosRes, cardioPhotosRes] = await Promise.all([
-    refIds.length > 0
-      ? ctx.supabase.from('reactions').select('*').in('target_id', refIds)
-      : Promise.resolve({ data: [] as Tables<'reactions'>[] }),
+  const [sessPhotosRes, sportPhotosRes, cardioPhotosRes] = await Promise.all([
     sessIds.length > 0
       ? ctx.supabase.from('workout_sessions').select('id, photo_path').in('id', sessIds)
       : Promise.resolve({ data: [] as { id: string; photo_path: string | null }[] }),
@@ -84,13 +80,6 @@ export async function getFeed(
     for (const s of signed ?? []) {
       if (s.path && s.signedUrl) signedByPath.set(s.path, s.signedUrl);
     }
-  }
-
-  const reactionsByTarget = new Map<string, Tables<'reactions'>[]>();
-  for (const r of reactRes.data ?? []) {
-    const arr = reactionsByTarget.get(r.target_id) ?? [];
-    arr.push(r);
-    reactionsByTarget.set(r.target_id, arr);
   }
 
   const actorMap = new Map<string, FeedEventView['actor']>();
@@ -123,7 +112,6 @@ export async function getFeed(
         accentColor: 'coral',
       },
       photoUrl: path ? (signedByPath.get(path) ?? null) : null,
-      reactions: e.ref_id ? (reactionsByTarget.get(e.ref_id) ?? []) : [],
     };
   });
 
@@ -152,7 +140,7 @@ export async function getGoals(ctxOverride?: ServerContext): Promise<GoalView[] 
       .select('*')
       .eq('couple_id', auth.couple.id)
       .order('created_at', { ascending: false }),
-    loadSharedStreakSummary(ctx, auth, today),
+    loadVisitedStreakSummary(ctx, auth, today),
   ]);
 
   return (goalsRes.data ?? []).map((g) => ({

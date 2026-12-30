@@ -66,6 +66,22 @@ const pushSubSchema = z.object({
   userAgent: z.string().max(512).optional(),
 });
 
+async function savePrivacy(ctx: ServerContext, userId: string, privacy: z.infer<typeof privacySchema>) {
+  const { data, error } = await ctx.supabase
+    .from('privacy_settings')
+    .update({
+      share_body: privacy.shareBody,
+      share_food: privacy.shareFood,
+      share_health_notes: privacy.shareHealthNotes,
+      share_wellbeing: privacy.shareWellbeing,
+    })
+    .eq('user_id', userId)
+    .select('user_id')
+    .single();
+  if (error || data?.user_id !== userId) return fail('INTERNAL', 'No pudimos actualizar la privacidad.');
+  return ok({ updated: true as const });
+}
+
 export async function completeOnboardingService(
   ctx: ServerContext,
   input: z.infer<typeof onboardingSchema>
@@ -84,7 +100,6 @@ export async function completeOnboardingService(
       avatar_emoji: d.avatarEmoji,
       accent_color: d.accentColor,
       weight_unit: d.weightUnit,
-      onboarded_at: nowIso,
     })
     .eq('id', auth.data.userId);
   if (pErr) {
@@ -92,30 +107,29 @@ export async function completeOnboardingService(
     return fail('INTERNAL', 'No pudimos guardar tu perfil.');
   }
 
-  const today = d.weightValue && d.weightValue > 0 ? localDate(ctx.now(), auth.data.couple.timezone) : null;
-  await Promise.all([
-    ctx.supabase
-      .from('privacy_settings')
-      .update({
-        share_body: d.privacy.shareBody,
-        share_food: d.privacy.shareFood,
-        share_health_notes: d.privacy.shareHealthNotes,
-        share_wellbeing: d.privacy.shareWellbeing,
-      })
-      .eq('user_id', auth.data.userId),
-    today && d.weightValue && d.weightValue > 0
-      ? ctx.supabase.from('body_weights').upsert(
-          {
-            user_id: auth.data.userId,
-            date: today,
-            weight_kg: toKg(d.weightValue, d.weightUnit),
-            input_value: d.weightValue,
-            input_unit: d.weightUnit,
-          },
-          { onConflict: 'user_id,date' }
-        )
-      : Promise.resolve(),
-  ]);
+  const saved = await savePrivacy(ctx, auth.data.userId, d.privacy);
+  if (!saved.ok) return saved;
+  if (d.weightValue != null) {
+    const { error } = await ctx.supabase.from('body_weights').upsert(
+      {
+        user_id: auth.data.userId,
+        date: localDate(nowIso, auth.data.couple.timezone),
+        weight_kg: toKg(d.weightValue, d.weightUnit),
+        input_value: d.weightValue,
+        input_unit: d.weightUnit,
+      },
+      { onConflict: 'user_id,date' }
+    );
+    if (error) return fail('INTERNAL', 'No pudimos guardar tu peso.');
+  }
+
+  const { error: completionError } = await ctx.supabase
+    .from('profiles')
+    .update({ onboarded_at: nowIso })
+    .eq('id', auth.data.userId)
+    .select('id')
+    .single();
+  if (completionError) return fail('INTERNAL', 'No pudimos completar tu perfil.');
 
   ctx.revalidate('/(app)');
   ctx.revalidate('/');
@@ -183,21 +197,9 @@ export async function updatePrivacyService(
   const parsed = privacySchema.safeParse(input);
   if (!parsed.success) return fail('VALIDATION', 'Opciones de privacidad inválidas.');
 
-  const { error } = await ctx.supabase
-    .from('privacy_settings')
-    .update({
-      share_body: parsed.data.shareBody,
-      share_food: parsed.data.shareFood,
-      share_health_notes: parsed.data.shareHealthNotes,
-      share_wellbeing: parsed.data.shareWellbeing,
-    })
-    .eq('user_id', auth.data.userId);
-  if (error) return fail('INTERNAL', 'No pudimos actualizar la privacidad.');
-
-  ctx.revalidate('/ajustes/privacidad');
-  ctx.revalidate('/');
-  ctx.revalidate('/pareja');
-  return ok({ updated: true });
+  const saved = await savePrivacy(ctx, auth.data.userId, parsed.data);
+  if (saved.ok) ctx.revalidate('/(app)');
+  return saved;
 }
 
 export async function updateNutritionGoalService(

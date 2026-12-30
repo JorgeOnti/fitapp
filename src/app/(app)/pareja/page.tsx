@@ -1,30 +1,17 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { NudgeButton } from '@/components/couple/NudgeButton';
+import { PartnerDataRows } from '@/components/couple/PartnerDataRows';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { PartnerAvatar } from '@/components/ui/PartnerAvatar';
-import { PrivacyLock } from '@/components/ui/PrivacyLock';
 import { ReactionBar } from '@/components/ui/ReactionBar';
 import { StreakFlame } from '@/components/ui/StreakFlame';
+import { localDate } from '@/domain/dates';
 import { requireUser } from '@/server/auth';
 import { getDefaultServerContext } from '@/server/context';
 import { getFeed, getGoals } from '@/server/queries/couple';
+import { loadPartnerData } from '@/server/queries/partner';
 import { getStreaks } from '@/server/queries/stats';
-import type { Database } from '@/types/database';
-
-type ReactionTarget = Database['public']['Enums']['reaction_target'];
-
-function feedToTarget(type: Database['public']['Enums']['feed_type']): ReactionTarget | null {
-  switch (type) {
-    case 'session_completed': return 'session';
-    case 'sport_logged': return 'sport';
-    case 'cardio_logged': return 'cardio';
-    case 'pr': return 'pr';
-    case 'goal_created':
-    case 'goal_achieved': return 'goal';
-    default: return null;
-  }
-}
 
 export default async function CouplePage() {
   const ctx = await getDefaultServerContext();
@@ -32,10 +19,11 @@ export default async function CouplePage() {
   if (!authRes.ok) redirect('/login');
   const auth = authRes.data;
 
-  const [feed, goals, streaks] = await Promise.all([
+  const [feed, goals, streaks, partnerData] = await Promise.all([
     getFeed(null, ctx),
     getGoals(ctx),
     getStreaks(ctx),
+    loadPartnerData(ctx, auth, localDate(ctx.now(), auth.couple.timezone), 'couple'),
   ]);
 
   const activeGoals = (goals ?? []).filter((g) => g.status === 'active');
@@ -91,10 +79,15 @@ export default async function CouplePage() {
         </section>
       ) : null}
 
-      <div className="flex items-center justify-between text-xs text-[var(--text-muted)] px-1">
-        <span>Datos privados de tu pareja</span>
-        <PrivacyLock label="Privado" />
-      </div>
+      {auth.partner && partnerData ? (
+        <section className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold">Datos de {auth.partner.display_name}</h2>
+            {streaks ? <StreakFlame count={streaks.partnerCurrent} /> : null}
+          </div>
+          <PartnerDataRows data={partnerData} unit={auth.profile.weight_unit} />
+        </section>
+      ) : null}
 
       <section className="space-y-3">
         <h2 className="text-sm font-bold">Actividad reciente</h2>
@@ -103,7 +96,6 @@ export default async function CouplePage() {
         ) : (
           (feed?.items ?? []).map((ev, idx) => {
             const payload = (ev.payload ?? {}) as Record<string, unknown>;
-            const target = feedToTarget(ev.type);
             return (
               <article
                 key={ev.id}
@@ -155,15 +147,13 @@ export default async function CouplePage() {
                   />
                 ) : null}
 
-                {target && ev.ref_id && ev.actor.id !== auth.userId ? (
-                  <ReactionBar
-                    targetType={target}
-                    targetId={ev.ref_id}
-                    myUserId={auth.userId}
-                    initialReactions={ev.reactions}
-                    options={reactionsConfig}
-                  />
-                ) : null}
+                <ReactionBar
+                  eventId={ev.id}
+                  myUserId={auth.userId}
+                  partnerName={auth.partner?.display_name}
+                  reactions={ev.reactions}
+                  options={reactionsConfig}
+                />
               </article>
             );
           })
